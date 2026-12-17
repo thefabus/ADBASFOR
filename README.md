@@ -8,16 +8,17 @@ This is a fork of [BASFOR 1.0](https://github.com/MarcelVanOijen/BASFOR) by Marc
 
 ```python
 from pathlib import Path
-import torch
-from adbasfor import ADBASFOR, OUTPUT_NAMES
+from adbasfor import ADBASFOR, Output, Param
 from adbasfor.sites import load_site
 
 site = load_site("DECIDUOUS-1", Path("basfor"))  # one of adbasfor.sites.SITES, from a BASFOR checkout
-params = torch.tensor(site.params, requires_grad=True)
-others = [torch.tensor(x) for x in list(site.inputs.values())[1:]]  # weather and management calendars
-output = ADBASFOR(site.variant)(params, *others, torch.tensor(site.ndays))  # days × 36 outputs
-output[:, OUTPUT_NAMES.index("GPP_gCm2d")].mean().backward()  # params.grad: gradient of the mean GPP
+model = ADBASFOR(site.variant)
+params = site.params.clone().requires_grad_()  # the 59 parameters, indexed by Param
+output = model(params, **site.drivers)  # days × 36 outputs, indexed by Output
+output[:, Output.GPP_gCm2d].mean().backward()  # params.grad[Param.LUEMAX]: d(mean GPP)/d(LUEMAX)
 ```
+
+`model(params, *, weather, fertilisation, n_deposition, pruning, thinning, ndays=None)` takes tensors in their natural shapes: the 59 parameters, weather of shape (days, 7) and four calendars of shape (events, 3) with up to 100 events each; `site.drivers` holds the five drivers of an example site. Any floating dtype works: the model computes in float64, as BASFOR does, returns the dtype of `params`, and each gradient comes back in the shape and dtype of its input, so `params` can come from a network. Wrong shapes and NaN or infinite inputs raise a `ValueError` that names the argument, rather than letting BASFOR turn them into finite, wrong numbers.
 
 `examples/calibration.py` is the original calibration problem in PyTorch, for both sites with calibration data; a test checks it against the R version.
 
@@ -42,4 +43,4 @@ You need Docker; nothing else has to be installed.
 
 To work on the code, open the VSCode Dev Container and run `just build` or `just test`.
 
-The tests compare the output with the original R and gfortran version of BASFOR on all four example sites, and the gradients with finite differences for every parameter and output, for both variants.
+The tests compare the output with the original R and gfortran version of BASFOR on all four example sites, and the gradients with finite differences for every parameter and output, for both variants. Further tests check the Python interface (shapes, dtypes, error messages, a network in front of the model) and the parameter and output names against BASFOR's own files.
