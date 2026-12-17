@@ -3,10 +3,20 @@
 import pytest
 from calibration import Calibration
 
+# logPrior0 and logL0 of the original calibration, at the prior mode. CONIFEROUS-1: printed by
+# basfor/BC/BC_BASFOR_MCMC_init_CONIFEROUS-1.R. DECIDUOUS-1: printed by sourcing
+# basfor/BC/BC_BASFOR_MCMC_init_DECIDUOUS-1.R after native/dll_redirect.R in the test image
+# (R 4.1, BASFOR_deciduous.so from native/build_reference.sh).
+ORIGINAL = {
+    "CONIFEROUS-1": (35.595537, -132.359381),
+    "DECIDUOUS-1": (36.908017, -336.500368),
+}
 
-def test_posterior_matches_the_original_calibration():
-    problem = Calibration()
+
+@pytest.mark.parametrize("site", ORIGINAL)
+def test_posterior_matches_the_original_calibration(site):
+    log_prior, log_likelihood = ORIGINAL[site]
+    problem = Calibration(site)
     start = problem.prior_mode
-    # logPrior0 and logL0 from basfor/BC/BC_BASFOR_MCMC_init_CONIFEROUS-1.R
-    assert problem.log_prior(start).item() == pytest.approx(35.595537, abs=1e-6)
-    assert problem.log_likelihood(problem.run(start)).item() == pytest.approx(-132.359381, abs=1e-6)
+    assert problem.log_prior(start).item() == pytest.approx(log_prior, abs=1e-6)
+    assert problem.log_likelihood(problem.run(start)).item() == pytest.approx(log_likelihood, abs=1e-6)

@@ -6,24 +6,46 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
+from conftest import site_run
 
+from adbasfor import ADBASFOR
 from adbasfor.general import NOUT
+from adbasfor.sites import SITES
 
 ROOT = Path(__file__).parent.parent
 
 
 @pytest.fixture(scope="session")
-def original_output() -> np.ndarray:
-    """Output of the original R example, with BASFOR compiled by gfortran."""
+def reference_libraries() -> None:
+    """Both variants compiled by gfortran, for the original R scripts."""
     if not (shutil.which("Rscript") and shutil.which("gfortran")):
         pytest.skip("needs gfortran and R; run this in the dev container")
     subprocess.run([ROOT / "native/build_reference.sh"], check=True, capture_output=True)
-    subprocess.run(["Rscript", "native/run_reference.R"], cwd=ROOT, check=True, capture_output=True)
-    return np.loadtxt(ROOT / "output_R.csv", delimiter=",")
 
 
-def test_output_matches_the_original_model(site, original_output):
-    np.testing.assert_allclose(site.run(), original_output, rtol=1e-8, atol=1e-10)
+@pytest.mark.parametrize("name", SITES)
+def test_output_matches_the_original_model(name, reference_libraries, tmp_path):
+    """The original R setup of each site, with BASFOR compiled by gfortran."""
+    path = tmp_path / "output.csv"
+    command = ["Rscript", "native/run_reference.R", name, path]
+    subprocess.run(command, cwd=ROOT, check=True, capture_output=True)
+    np.testing.assert_allclose(site_run(name).run(), np.loadtxt(path, delimiter=","), rtol=1e-8, atol=1e-10)
+
+
+def test_variants_differ():
+    """Guards against both variants resolving to the same library or module state."""
+    coniferous = ADBASFOR("coniferous")
+    deciduous = ADBASFOR("deciduous")
+    site = site_run("DECIDUOUS-1")
+    inputs = [torch.tensor(x) for x in site.inputs.values()]
+    ndays = torch.tensor(site.ndays)
+    assert not torch.equal(coniferous(*inputs, ndays), deciduous(*inputs, ndays))
+
+
+def test_unknown_variant_is_rejected():
+    with pytest.raises(ValueError, match="variant"):
+        ADBASFOR("evergreen")
 
 
 def test_repeated_runs_are_independent(site):
