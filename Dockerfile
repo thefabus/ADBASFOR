@@ -68,5 +68,6 @@ RUN uv pip install --python /opt/venv --no-deps /dist/*.whl
 COPY basfor basfor
 COPY native native
 COPY notebooks notebooks
+COPY examples examples
 COPY tests tests
 RUN pytest -p no:cacheprovider
