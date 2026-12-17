@@ -121,3 +121,20 @@ def test_output_is_not_checked(model, inputs):
     inputs["params"][Param.SLA] = 0.0  # leaf N per area divides by SLA
     output = model(**inputs)
     assert not np.isfinite(output.numpy()).all()
+
+
+@pytest.mark.parametrize(
+    ("events", "message"),
+    [
+        ([], "n_deposition needs at least 2 events to interpolate between, got 0"),
+        ([[1700, 200, 1e-7]], "n_deposition needs at least 2 events to interpolate between, got 1"),
+        ([[1950, 200, 1e-7], [1700, 200, 1e-7]], "n_deposition events must be in increasing order"),
+        ([[1901, 1, 1e-7], [2100, 200, 1e-7]], "n_deposition events must span the simulated days"),
+        ([[1700, 1, 1e-7], [1900, 100, 1e-7]], "n_deposition events must span the simulated days"),
+    ],
+)
+def test_n_deposition_must_span_the_run(model, inputs, events, message):
+    """Outside its events BASFOR extrapolates N deposition: finite output, but wrong."""
+    inputs["n_deposition"] = torch.tensor(events, dtype=torch.float64).reshape(-1, 3)
+    with raises(message):
+        model(**inputs)

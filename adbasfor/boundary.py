@@ -26,7 +26,9 @@ from .schema import (
     NWEATHER,
     PARAM_SLOTS,
     Drivers,
+    Event,
     Param,
+    Weather,
 )
 
 
@@ -93,6 +95,30 @@ def _check_ndays(ndays, rows: int) -> int:
     return ndays
 
 
+def _decimal_year(year: torch.Tensor, doy: torch.Tensor) -> torch.Tensor:
+    """Time as BASFOR's N_dep computes it."""
+    return year + (doy - 0.5) / 366
+
+
+def _check_n_deposition(drivers: Drivers, ndays: int) -> None:
+    """BASFOR interpolates N deposition linearly between events and extrapolates outside them
+    without warning, so the events must be in order and span the simulated days."""
+    events = drivers["n_deposition"].detach().double()
+    weather = drivers["weather"].detach().double()
+    if len(events) < 2:
+        raise ValueError(f"n_deposition needs at least 2 events to interpolate between, got {len(events)}")
+    times = _decimal_year(events[:, Event.year], events[:, Event.doy])
+    if not (times[1:] > times[:-1]).all():
+        raise ValueError("n_deposition events must be in increasing order of date")
+    days = weather[[0, ndays - 1]]
+    first, last = _decimal_year(days[:, Weather.year], days[:, Weather.doy]).tolist()
+    if times[0] > first or times[-1] < last:
+        raise ValueError(
+            f"n_deposition events must span the simulated days ({first:.2f} to {last:.2f}), "
+            f"got {times[0].item():.2f} to {times[-1].item():.2f}"
+        )
+
+
 def _fortran(tensor: torch.Tensor, rows: int, fill: float) -> torch.Tensor:
     """`tensor` as float64 on the CPU, padded with `fill` to `rows` rows."""
     tensor = tensor.to(device="cpu", dtype=torch.float64)
@@ -110,6 +136,7 @@ def to_fortran(params: torch.Tensor, drivers: Drivers, ndays: int | None) -> For
     ndays = _check_ndays(ndays, len(drivers["weather"]))
     for name, tensor in {"params": params, **drivers}.items():
         check_finite(name, tensor.detach())
+    _check_n_deposition(drivers, ndays)
     padded = (
         _fortran(params, PARAM_SLOTS, 0.0),
         _fortran(drivers["weather"], NMAXDAYS, 0.0),

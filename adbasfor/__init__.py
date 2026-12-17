@@ -25,7 +25,8 @@ class ADBASFOR(nn.Module):
     - `params`: the 59 parameters in the order of `Param`, any floating dtype.
     - `weather`: (days, 7), columns as in `Weather`; rows after `ndays` are not used.
     - `fertilisation`, `n_deposition`, `pruning`, `thinning`: (events, 3) with 0 to 100 events,
-      columns as in `Event`. Integer tensors are fine.
+      columns as in `Event`. Integer tensors are fine. BASFOR interpolates `n_deposition`
+      between its events, so it needs at least 2, in order of date, spanning the simulated days.
     - `ndays`: the number of days to run, 1 to the number of weather rows; all of them by default.
 
     The model computes in float64, as BASFOR does. The output has the dtype and device of

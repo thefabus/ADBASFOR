@@ -18,7 +18,7 @@ output = model(params, **site.drivers)  # days × 36 outputs, indexed by Output
 output[:, Output.GPP_gCm2d].mean().backward()  # params.grad[Param.LUEMAX]: d(mean GPP)/d(LUEMAX)
 ```
 
-`model(params, *, weather, fertilisation, n_deposition, pruning, thinning, ndays=None)` takes tensors in their natural shapes: the 59 parameters, weather of shape (days, 7) and four calendars of shape (events, 3) with up to 100 events each; `site.drivers` holds the five drivers of an example site. Any floating dtype works: the model computes in float64, as BASFOR does, returns the dtype of `params`, and each gradient comes back in the shape and dtype of its input, so `params` can come from a network. Wrong shapes and NaN or infinite inputs raise a `ValueError` that names the argument, rather than letting BASFOR turn them into finite, wrong numbers.
+`model(params, *, weather, fertilisation, n_deposition, pruning, thinning, ndays=None)` takes tensors in their natural shapes: the 59 parameters, weather of shape (days, 7) and four calendars of shape (events, 3) with up to 100 events each (N deposition is interpolated, so its events must span the run); `site.drivers` holds the five drivers of an example site. Any floating dtype works: the model computes in float64, as BASFOR does, returns the dtype of `params`, and each gradient comes back in the shape and dtype of its input, so `params` can come from a network. Wrong shapes and NaN or infinite inputs raise a `ValueError` that names the argument, rather than letting BASFOR turn them into finite, wrong numbers.
 
 `examples/calibration.py` is the original calibration problem in PyTorch, for both sites with calibration data; a test checks it against the R version.
 
