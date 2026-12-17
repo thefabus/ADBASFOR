@@ -1,6 +1,6 @@
-"""Site settings of the BASFOR example CONIFEROUS-1 (basfor/BASFOR_run_CONIFEROUS-1.R).
+"""Settings of the four BASFOR example sites, from basfor/initialisation/initialise_BASFOR_<site>.R.
 
-The data files are not part of the wheel; `load_coniferous_1` reads them from a BASFOR checkout.
+The data files are not part of the wheel; `load_site` reads them from a BASFOR checkout.
 """
 
 from dataclasses import dataclass
@@ -9,47 +9,84 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .general import NCALENDAR, NMAXDAYS, NWEATHER
+from .general import NCALENDAR, NMAXDAYS, NWEATHER, Variant
 
-START_YEAR = 1900
-START_DOY = 1
-NDAYS = 40543
-PARAMETER_COLUMN = 1  # parameter set of the site, 1-based column of parameters.txt
-PER_DAY = 365 * 10000  # nitrogen deposition is given in kg N ha-1 yr-1
+PER_DAY = 365 * 10000  # nitrogen deposition is given in kg N ha-1 yr-1, the model takes kg N m-2 d-1
 
-# year, doy, value
-N_DEPOSITION = [
-    (1700, 200, 3.0 / PER_DAY),
-    (1900, 200, 3.0 / PER_DAY),
-    (1910, 200, 4.7 / PER_DAY),
-    (1920, 200, 6.4 / PER_DAY),
-    (1930, 200, 8.9 / PER_DAY),
-    (1940, 200, 12.4 / PER_DAY),
-    (1950, 200, 17.2 / PER_DAY),
-    (1960, 200, 23.9 / PER_DAY),
-    (1970, 200, 30.9 / PER_DAY),
-    (1980, 200, 35.0 / PER_DAY),
-    (1990, 200, 32.2 / PER_DAY),
-    (2000, 200, 25.1 / PER_DAY),
-    (2010, 200, 21.2 / PER_DAY),
-    (2100, 200, 21.2 / PER_DAY),
-]
-# year, doy, fraction of the trees removed
-THINNING = [
-    (1925, 1, 0.400),
-    (1935, 1, 0.250),
-    (1945, 1, 0.250),
-    (1955, 1, 0.200),
-    (1965, 1, 0.150),
-    (1975, 1, 0.400),
-    (2006, 1, 0.887),
-]
+
+@dataclass(frozen=True)
+class SiteSettings:
+    """What differs between the example sites; the weather file is weather/weather_<site>.txt."""
+
+    variant: Variant
+    start_year: int
+    start_doy: int
+    ndays: int
+    parameter_column: int  # 1-based column of parameters/parameters.txt
+    n_deposition: list[tuple[int, int, float]]  # year, doy, kg N ha-1 yr-1
+    thinning: list[tuple[int, int, float]]  # year, doy, fraction of the trees removed
+
+
+SETTINGS: dict[str, SiteSettings] = {
+    "CONIFEROUS-1": SiteSettings(
+        variant="coniferous", start_year=1900, start_doy=1, ndays=40543, parameter_column=1,
+        n_deposition=[
+            (1700, 200, 3.0), (1900, 200, 3.0), (1910, 200, 4.7), (1920, 200, 6.4),
+            (1930, 200, 8.9), (1940, 200, 12.4), (1950, 200, 17.2), (1960, 200, 23.9),
+            (1970, 200, 30.9), (1980, 200, 35.0), (1990, 200, 32.2), (2000, 200, 25.1),
+            (2010, 200, 21.2), (2100, 200, 21.2),
+        ],
+        thinning=[
+            (1925, 1, 0.400), (1935, 1, 0.250), (1945, 1, 0.250), (1955, 1, 0.200),
+            (1965, 1, 0.150), (1975, 1, 0.400), (2006, 1, 0.887),
+        ],
+    ),
+    "CONIFEROUS-2": SiteSettings(
+        variant="coniferous", start_year=1910, start_doy=1, ndays=36890, parameter_column=2,
+        n_deposition=[
+            (1900, 200, 0.4), (1910, 200, 0.6), (1920, 200, 0.8), (1930, 200, 1.1),
+            (1940, 200, 1.5), (1950, 200, 2.1), (1960, 200, 2.9), (1970, 200, 3.7),
+            (1980, 200, 4.2), (1990, 200, 3.9), (2000, 200, 3.0), (2010, 200, 2.5),
+            (2100, 200, 2.5),
+        ],
+        thinning=[(1935, 1, 0.400), (1985, 1, 0.222)],
+    ),
+    "DECIDUOUS-1": SiteSettings(
+        variant="deciduous", start_year=1869, start_doy=1, ndays=51865, parameter_column=3,
+        n_deposition=[
+            (1800, 200, 3.0), (1900, 200, 3.0), (1910, 200, 5.1), (1920, 200, 7.0),
+            (1930, 200, 9.7), (1940, 200, 13.6), (1950, 200, 18.8), (1960, 200, 26.1),
+            (1970, 200, 33.7), (1980, 200, 38.2), (1990, 200, 35.2), (2000, 200, 27.4),
+            (2010, 200, 23.2), (2100, 200, 23.2),
+        ],
+        thinning=[
+            (1894, 1, 0.4), (1904, 1, 0.25), (1914, 1, 0.25), (1924, 1, 0.2), (1934, 1, 0.15),
+            (1944, 1, 0.4), (1964, 1, 0.193), (1994, 1, 0.2), (2003, 1, 0.175),
+        ],
+    ),
+    "DECIDUOUS-2": SiteSettings(
+        variant="deciduous", start_year=1900, start_doy=1, ndays=40543, parameter_column=4,
+        n_deposition=[
+            (1700, 200, 2.6), (1900, 200, 2.6), (1910, 200, 3.6), (1920, 200, 5.0),
+            (1930, 200, 6.9), (1940, 200, 9.7), (1950, 200, 13.5), (1960, 200, 18.7),
+            (1970, 200, 24.2), (1980, 200, 27.4), (1990, 200, 25.2), (2000, 200, 19.6),
+            (2010, 200, 16.6), (2100, 200, 16.6),
+        ],
+        thinning=[
+            (1925, 1, 0.360), (1935, 1, 0.225), (1945, 1, 0.225), (1955, 1, 0.180),
+            (1965, 1, 0.135), (1975, 1, 0.360), (1995, 1, 0.152), (2007, 1, 0.378),
+        ],
+    ),
+}  # fmt: skip
+SITES = tuple(SETTINGS)
 
 
 @dataclass(frozen=True)
 class Site:
-    """All inputs of one model run."""
+    """All inputs of one model run, and the variant to run them with."""
 
+    name: str
+    variant: Variant
     params: np.ndarray
     parameter_names: list[str]
     matrix_weather: np.ndarray
@@ -96,18 +133,22 @@ def read_weather(path: Path, year: int, doy: int, ndays: int) -> np.ndarray:
     return matrix
 
 
-def load_coniferous_1(basfor: Path) -> Site:
-    """The site CONIFEROUS-1, with weather and parameters from the BASFOR directory `basfor`."""
+def load_site(name: str, basfor: Path) -> Site:
+    """The example site `name` (one of SITES), with weather and parameters from the BASFOR directory."""
+    if name not in SETTINGS:
+        raise ValueError(f"site must be one of {SITES}, got {name!r}")
+    settings = SETTINGS[name]
     parameters = pd.read_csv(basfor / "parameters/parameters.txt", sep="\t", header=0, index_col=0)
+    weather = basfor / f"weather/weather_{name}.txt"
     return Site(
-        params=parameters.iloc[:, PARAMETER_COLUMN - 1].to_numpy(dtype=np.float64, copy=True),
+        name=name,
+        variant=settings.variant,
+        params=parameters.iloc[:, settings.parameter_column - 1].to_numpy(dtype=np.float64, copy=True),
         parameter_names=list(parameters.index),
-        matrix_weather=read_weather(
-            basfor / "weather/weather_CONIFEROUS-1.txt", START_YEAR, START_DOY, NDAYS
-        ),
+        matrix_weather=read_weather(weather, settings.start_year, settings.start_doy, settings.ndays),
         calendar_fert=calendar([]),
-        calendar_ndep=calendar(N_DEPOSITION),
+        calendar_ndep=calendar([(year, doy, value / PER_DAY) for year, doy, value in settings.n_deposition]),
         calendar_prunt=calendar([]),
-        calendar_thint=calendar(THINNING),
-        ndays=NDAYS,
+        calendar_thint=calendar(settings.thinning),
+        ndays=settings.ndays,
     )
