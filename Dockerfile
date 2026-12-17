@@ -3,6 +3,7 @@
 #   llvm ─┬─ enzyme            builds the Enzyme plugin
 #         └─ toolchain ─┬─ build     compiles the wheel
 #                       └─ dev ─ test  adds gfortran and R, runs the tests
+#                                 └─ wheel   only the tested wheel, for `--output`
 
 FROM ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 AS uv
 
@@ -70,3 +71,8 @@ COPY native native
 COPY examples examples
 COPY tests tests
 RUN pytest -p no:cacheprovider
+
+
+# Taken from `test`, so that exporting the wheel also runs the tests.
+FROM scratch AS wheel
+COPY --from=test /dist /

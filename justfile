@@ -17,3 +17,7 @@ wheel:
 # Build the wheel in a clean container and run all tests against it
 docker-test:
     docker build --target test .
+
+# Export the tested wheel into dist/, as CI does
+docker-wheel:
+    docker build --target wheel --output dist .
