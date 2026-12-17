@@ -9,18 +9,19 @@ This is a fork of [BASFOR 1.0](https://github.com/MarcelVanOijen/BASFOR) by Marc
 | Path | Content |
 |---|---|
 | `basfor/` | The original BASFOR 1.0 with two small edits to the Fortran code |
-| `native/` | C wrapper, state reset, Enzyme entry point and build scripts |
+| `CMakeLists.txt` | The build: Fortran → LLVM IR → Enzyme → shared library |
+| `native/` | C wrapper, state reset, Enzyme entry point and the reference build for the tests |
 | `adbasfor/` | Python package |
 | `notebooks/` | Model run and gradient-based parameter fit |
 
 To see every change to the original: `git diff 15f9752 HEAD:basfor`
 
-## Build
+## Build and test
 
-1. Open the VSCode Dev Container. The Docker build might take a while.
-2. Compile the shared library: `native/build.sh`
-3. Open the notebooks in `notebooks/`.
+You need Docker; nothing else has to be installed.
 
-To compare with the original R version, run `native/build_reference.sh` and `Rscript native/run_reference.R`, then `notebooks/run_BASFOR_CONIFEROUS-1.ipynb`.
+- `docker build --target test .` builds the wheel and runs all tests against it.
 
-To build a Python wheel into `dist/`, run `python -m build --wheel`. If it does not install or import in another environment, match the Ubuntu, LLVM and Python versions in `.devcontainer/Dockerfile`.
+To work on the code, open the VSCode Dev Container and run `just build` or `just test`. Then open the notebooks in `notebooks/`.
+
+The tests compare the output with the original R and gfortran version of BASFOR, and the gradients with finite differences for every parameter and output.

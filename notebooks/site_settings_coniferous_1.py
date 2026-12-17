@@ -1,11 +1,15 @@
+from pathlib import Path
+
 from adbasfor.general import *
+
+BASFOR = Path(__file__).parent.parent / 'basfor'
 
 ## 1. SITE-SPECIFIC SETTINGS ##
 year_start     = 1900
 doy_start      = 1
 NDAYS          = 40543
-file_weather   = '../basfor/weather/weather_CONIFEROUS-1.txt'
-file_params    = '../basfor/parameters/parameters.txt'
+file_weather   = BASFOR / 'weather/weather_CONIFEROUS-1.txt'
+file_params    = BASFOR / 'parameters/parameters.txt'
 parcol         = 1
 
 matrix_weather = read_weather_BASFOR( year_start, doy_start, NDAYS, file_weather )

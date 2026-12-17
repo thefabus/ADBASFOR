@@ -1,0 +1,38 @@
+[build-system]
+requires = ["scikit-build-core>=1.2"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "adbasfor"
+version = "0.1"
+description = "The Fortran forest model BASFOR as a differentiable PyTorch operation"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "cffi>=1.16",
+  "loky>=3.4",
+  "numpy>=1.26",
+  "pandas>=2.2",
+  "torch>=2.4",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "rust-just"]
+
+[tool.scikit-build]
+cmake.version = ">=3.22"
+# The library is loaded with cffi, not linked against Python, so one wheel fits every Python 3.
+wheel.py-api = "py3"
+wheel.packages = ["adbasfor"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "notebooks"]
