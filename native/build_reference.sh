@@ -1,8 +1,13 @@
 #!/bin/bash
+# Builds basfor/BASFOR_conif.so with gfortran, without Enzyme: the reference for the R scripts.
+set -euo pipefail
 
-# Compilation that prepares a BC for coniferous forest
-gfortran -cpp -std=f2008 -fPIC -O3 -c -fdefault-real-8 model/parameters.f90 model/environment.f90 model/management.f90 model/tree.f90 model/belowgroundres.f90 model/soil.f90 model/set_params.f90 model/BASFOR.f90
-gfortran -shared -std=f2008 -o BASFOR_conif.so parameters.o environment.o management.o tree.o belowgroundres.o soil.o set_params.o BASFOR.o -lgfortran
+root="$(cd "$(dirname "$0")/.." && pwd)"
+model="$root/basfor/model"
 
-rm *.o
-rm *.mod
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+
+gfortran -cpp -std=f2008 -fPIC -O3 -c -fdefault-real-8 "$model"/{parameters,environment,management,tree,belowgroundres,soil,set_params,BASFOR}.f90
+gfortran -shared -o "$root/basfor/BASFOR_conif.so" {parameters,environment,management,tree,belowgroundres,soil,set_params,BASFOR}.o

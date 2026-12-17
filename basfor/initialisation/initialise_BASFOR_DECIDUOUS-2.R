@@ -9,7 +9,7 @@
     parcol       <- 4  
     
 ## 2. GENERAL INITIALISATION ##
-  MODEL_dll <- 'BASFOR_decid.so'
+  MODEL_dll <- 'BASFOR_decid.DLL'
   source('initialisation/initialise_BASFOR_general.R')
 
 ## 3. WEATHER

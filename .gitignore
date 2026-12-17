@@ -1,0 +1,11 @@
+# Build outputs
+*.mod
+*.so
+build/
+dist/
+*.egg-info/
+output_R.csv
+
+# Python
+__pycache__/
+.venv/
