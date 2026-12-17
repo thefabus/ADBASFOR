@@ -23,7 +23,7 @@ To see every change to the original: `git diff 15f9752 HEAD:basfor`
 You need Docker; nothing else has to be installed.
 
 - `docker build --target test .` builds the wheel and runs all tests against it.
-- `docker build --target wheel --output dist .` does the same and exports the tested wheel to `dist/`. CI (`.github/workflows/ci.yml`) runs this and ruff on every pull request.
+- `docker build --target wheel --output dist .` does the same and exports the tested wheel to `dist/`. CI (`.github/workflows/ci.yml`) runs this and ruff on every pull request; `just ci` runs the same workflow locally with [act](https://github.com/nektos/act).
 
 To work on the code, open the VSCode Dev Container and run `just build` or `just test`.
 

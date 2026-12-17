@@ -1,4 +1,4 @@
-# Run these inside the dev container, except the docker-* ones.
+# Run these inside the dev container, except the docker-* ones and ci.
 
 # Compile the library into adbasfor/lib; only reruns the steps that changed
 build:
@@ -21,3 +21,7 @@ docker-test:
 # Export the tested wheel into dist/, as CI does
 docker-wheel:
     docker build --target wheel --output dist .
+
+# Run the GitHub Actions workflow locally with act (https://github.com/nektos/act), on the host
+ci:
+    act -P ubuntu-latest=catthehacker/ubuntu:act-latest --artifact-server-path /tmp/act-artifacts
