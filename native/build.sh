@@ -20,6 +20,8 @@ python3 "$native/replace_fortran_contiguous.py" BASFOR.ll basfor_c.ll
 llvm-link-$LLVM_VERSION {parameters,environment,management,tree,belowgroundres,soil,set_params,BASFOR,basfor_c,adbasfor,reset}.ll -o merged.bc
 
 opt-$LLVM_VERSION -passes="instcombine,dce" merged.bc -o merged_opt.bc
-opt-$LLVM_VERSION merged_opt.bc --load-pass-plugin="$enzyme" -passes=enzyme -o output.ll -S
+# BASFOR keeps its state in module variables. Without -enzyme-global-activity, Enzyme silently
+# drops the derivative of every load from a global it has not created a shadow for yet.
+opt-$LLVM_VERSION merged_opt.bc -load="$enzyme" --load-pass-plugin="$enzyme" -passes=enzyme -enzyme-global-activity -o output.ll -S
 
 flang-new-$LLVM_VERSION -shared -std=f2018 -O3 -g -o "$root/adbasfor/lib/BASFOR_conif.so" output.ll -L "/usr/lib/llvm-$LLVM_VERSION/lib"
