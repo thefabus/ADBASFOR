@@ -15,8 +15,6 @@ cd "$work"
 flang-new-$LLVM_VERSION -fPIC -O0 -fdefault-real-8 -cpp -g -S -emit-llvm "$model"/{parameters,environment,management,tree,belowgroundres,soil,set_params}.f90 "$native/reset.f90" "$model/BASFOR.f90" "$native/basfor_c.f90"
 clang++-$LLVM_VERSION -S -emit-llvm -o adbasfor.ll "$native/adbasfor.cpp"
 
-python3 "$native/replace_fortran_contiguous.py" BASFOR.ll basfor_c.ll
-
 llvm-link-$LLVM_VERSION {parameters,environment,management,tree,belowgroundres,soil,set_params,BASFOR,basfor_c,adbasfor,reset}.ll -o merged.bc
 
 opt-$LLVM_VERSION -passes="instcombine,dce" merged.bc -o merged_opt.bc
