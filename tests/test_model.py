@@ -10,7 +10,7 @@ import torch
 from conftest import site_run
 
 from adbasfor import ADBASFOR
-from adbasfor.general import NOUT
+from adbasfor.schema import NOUT
 from adbasfor.sites import SITES
 
 ROOT = Path(__file__).parent.parent
@@ -37,10 +37,8 @@ def test_variants_differ():
     """Guards against both variants resolving to the same library or module state."""
     coniferous = ADBASFOR("coniferous")
     deciduous = ADBASFOR("deciduous")
-    site = site_run("DECIDUOUS-1")
-    inputs = [torch.tensor(x) for x in site.inputs.values()]
-    ndays = torch.tensor(site.ndays)
-    assert not torch.equal(coniferous(*inputs, ndays), deciduous(*inputs, ndays))
+    inputs = {name: torch.from_numpy(x) for name, x in site_run("DECIDUOUS-1").inputs.items()}
+    assert not torch.equal(coniferous(**inputs), deciduous(**inputs))
 
 
 def test_unknown_variant_is_rejected():

@@ -4,10 +4,10 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
 
-from adbasfor.call import call_BASFOR_C, call_dBASFOR_C
-from adbasfor.general import Variant
-from adbasfor.sites import load_site
+from adbasfor import ADBASFOR, Variant
+from adbasfor.sites import Site, load_site
 
 BASFOR = Path(__file__).parent.parent / "basfor"
 
@@ -15,32 +15,42 @@ BASFOR = Path(__file__).parent.parent / "basfor"
 SITE_OF_VARIANT: dict[Variant, str] = {"coniferous": "CONIFEROUS-1", "deciduous": "DECIDUOUS-1"}
 
 
+@cache
+def cached_site(name: str) -> Site:
+    return load_site(name, BASFOR)
+
+
 @dataclass(frozen=True)
 class SiteRun:
-    """An example site, with helpers to run the compiled model of its variant."""
+    """An example site as float64 arrays, run through the public interface."""
 
     name: str
     variant: Variant
-    inputs: dict[str, np.ndarray]
-    ndays: int
-    parameter_names: list[str]
+    inputs: dict[str, np.ndarray]  # params, then the five drivers
+
+    @property
+    def ndays(self) -> int:
+        return len(self.inputs["weather"])
+
+    def _run(self, inputs: dict[str, torch.Tensor]) -> torch.Tensor:
+        return ADBASFOR(self.variant)(**inputs)
 
     def run(self, **changed: np.ndarray) -> np.ndarray:
-        return call_BASFOR_C(**{**self.inputs, **changed}, ndays=self.ndays, variant=self.variant)
+        inputs = {name: torch.from_numpy(x) for name, x in {**self.inputs, **changed}.items()}
+        return self._run(inputs).numpy()
 
     def gradient(self, output_weights: np.ndarray) -> dict[str, np.ndarray]:
         """Gradient of sum(output_weights * output) with respect to every input."""
-        gradients = call_dBASFOR_C(**self.inputs, ndays=self.ndays, y=output_weights, variant=self.variant)
-        gradients = dict(zip(self.inputs, gradients, strict=True))
-        # BASFOR always takes 100 parameters; the unused ones are padding.
-        gradients["params"] = gradients["params"][: len(self.parameter_names)]
-        return gradients
+        inputs = {name: torch.tensor(x, requires_grad=True) for name, x in self.inputs.items()}
+        (self._run(inputs) * torch.from_numpy(output_weights)).sum().backward()
+        return {name: x.grad.numpy() for name, x in inputs.items()}
 
 
 @cache
 def site_run(name: str) -> SiteRun:
-    site = load_site(name, BASFOR)
-    return SiteRun(site.name, site.variant, site.inputs, site.ndays, site.parameter_names)
+    site = cached_site(name)
+    inputs = {"params": site.params, **site.drivers}
+    return SiteRun(site.name, site.variant, {name: x.numpy().copy() for name, x in inputs.items()})
 
 
 @pytest.fixture(scope="session", params=SITE_OF_VARIANT.values(), ids=SITE_OF_VARIANT.keys())

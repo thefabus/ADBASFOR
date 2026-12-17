@@ -7,15 +7,17 @@ import pytest
 import torch
 from conftest import site_run
 
-from adbasfor import ADBASFOR
-from adbasfor.general import NOUT, OUTPUT_NAMES
+from adbasfor import Event, Output, Param, Weather
+from adbasfor.boundary import to_fortran
+from adbasfor.call import call_dBASFOR_C
+from adbasfor.schema import NOUT
 
 STEPS = (1e-4, 1e-5, 1e-6)
 LAST_DECADE = 3650  # days
 MIN_LAI = 1e-6
 # Number of parameters with a nonzero gradient of GPP. FTCCLMIN has no effect at all on DECIDUOUS-1.
 NONZERO_GPP_GRADIENTS = {"coniferous": 50, "deciduous": 49}
-WEATHER_COLUMNS = {"radiation": 2, "temperature": 3, "rain": 4, "wind": 5, "vapour_pressure": 6}
+WEATHER_COLUMNS = [Weather.GR, Weather.T, Weather.RAIN, Weather.WN, Weather.VP]
 
 
 @cache
@@ -28,14 +30,14 @@ def days_with_leaves(name: str) -> np.ndarray:
     """
     site = site_run(name)
     rows = np.arange(site.ndays - LAST_DECADE, site.ndays)
-    return rows[site.run()[rows, OUTPUT_NAMES.index("LAI")] >= MIN_LAI]
+    return rows[site.run()[rows, Output.LAI] >= MIN_LAI]
 
 
 def output_weights(site, output):
     """Weights that select the mean of one output over the days with leaves."""
     rows = days_with_leaves(site.name)
     weights = np.zeros((site.ndays, NOUT))
-    weights[rows, OUTPUT_NAMES.index(output)] = 1 / len(rows)
+    weights[rows, output] = 1 / len(rows)
     return weights
 
 
@@ -67,52 +69,49 @@ def parameter_differences(site):
     return np.array([finite_differences(site, "params", row) for row in np.diag(params)])
 
 
-@pytest.mark.parametrize("output", OUTPUT_NAMES[3:])
+@pytest.mark.parametrize("output", list(Output)[3:], ids=lambda output: output.name)
 def test_parameters(site, output, output_means, parameter_differences):
-    column = OUTPUT_NAMES.index(output)
     gradient = site.gradient(output_weights(site, output))["params"] * site.inputs["params"]
-    for index, name in enumerate(site.parameter_names):
-        numeric = parameter_differences[index, :, column]
-        assert_close_to_any(gradient[index], numeric, output_means[column], name)
+    for param in Param:
+        numeric = parameter_differences[param, :, output]
+        assert_close_to_any(gradient[param], numeric, output_means[output], param.name)
 
 
 def assert_gpp_gradient(site, output_means, name, direction):
-    column = OUTPUT_NAMES.index("GPP_gCm2d")
-    analytic = np.sum(site.gradient(output_weights(site, "GPP_gCm2d"))[name] * direction)
-    numeric = finite_differences(site, name, direction)[:, column]
+    gpp = Output.GPP_gCm2d
+    analytic = np.sum(site.gradient(output_weights(site, gpp))[name] * direction)
+    numeric = finite_differences(site, name, direction)[:, gpp]
     assert analytic != 0
-    assert_close_to_any(analytic, numeric, output_means[column], name)
+    assert_close_to_any(analytic, numeric, output_means[gpp], name)
 
 
-@pytest.mark.parametrize("column", WEATHER_COLUMNS.values(), ids=WEATHER_COLUMNS.keys())
+@pytest.mark.parametrize("column", WEATHER_COLUMNS, ids=lambda column: column.name)
 def test_weather(site, output_means, column):
-    direction = np.zeros_like(site.inputs["matrix_weather"])
-    direction[:, column] = site.inputs["matrix_weather"][:, column]
-    assert_gpp_gradient(site, output_means, "matrix_weather", direction)
+    direction = np.zeros_like(site.inputs["weather"])
+    direction[:, column] = site.inputs["weather"][:, column]
+    assert_gpp_gradient(site, output_means, "weather", direction)
 
 
-@pytest.mark.parametrize("name", ["calendar_ndep", "calendar_thint"])
+@pytest.mark.parametrize("name", ["n_deposition", "thinning"])
 def test_management(site, output_means, name):
     calendar = site.inputs[name]
     direction = np.zeros_like(calendar)
-    used = calendar[:, 0] > 0
-    direction[used, 2] = calendar[used, 2]
+    direction[:, Event.amount] = calendar[:, Event.amount]
     assert_gpp_gradient(site, output_means, name, direction)
 
 
 def test_most_parameters_affect_gpp(site):
     """Guards against derivatives that are silently dropped instead of computed."""
-    gradient = site.gradient(output_weights(site, "GPP_gCm2d"))["params"]
+    gradient = site.gradient(output_weights(site, Output.GPP_gCm2d))["params"]
     assert np.count_nonzero(gradient) >= NONZERO_GPP_GRADIENTS[site.variant]
 
 
-def test_torch_backward_returns_the_same_gradient(site):
-    weights = output_weights(site, "GPP_gCm2d")
-    params = torch.tensor(site.inputs["params"], requires_grad=True)
-    others = [torch.tensor(x) for name, x in site.inputs.items() if name != "params"]
-
-    output = ADBASFOR(site.variant)(params, *others, torch.tensor(site.ndays))
-    (output * torch.tensor(weights)).sum().backward()
-
-    expected = site.gradient(weights)["params"]
-    np.testing.assert_array_equal(params.grad.numpy(), expected)
+def test_interface_returns_the_gradient_of_the_library(site):
+    """The public interface pads, casts and trims around dBASFOR_C without changing its gradient."""
+    weights = output_weights(site, Output.GPP_gCm2d)
+    inputs = {name: torch.from_numpy(x) for name, x in site.inputs.items()}
+    params = inputs.pop("params")
+    fortran = to_fortran(params, inputs, None)
+    arrays = [x.numpy() for x in fortran.tensors]
+    expected = call_dBASFOR_C(*arrays, ndays=site.ndays, y=weights, variant=site.variant)[0][: len(Param)]
+    np.testing.assert_array_equal(site.gradient(weights)["params"], expected)

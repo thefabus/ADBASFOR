@@ -8,8 +8,9 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import torch
 
-from .general import NCALENDAR, NMAXDAYS, NWEATHER, Variant
+from .schema import NEVENT, Drivers, Param, Variant, Weather
 
 PER_DAY = 365 * 10000  # nitrogen deposition is given in kg N ha-1 yr-1, the model takes kg N m-2 d-1
 
@@ -83,44 +84,26 @@ SITES = tuple(SETTINGS)
 
 @dataclass(frozen=True)
 class Site:
-    """All inputs of one model run, and the variant to run them with."""
+    """All inputs of one model run, and the variant to run them with: `ADBASFOR(site.variant)(site.params,
+    **site.drivers)`."""
 
     name: str
     variant: Variant
-    params: np.ndarray
-    parameter_names: list[str]
-    matrix_weather: np.ndarray
-    calendar_fert: np.ndarray
-    calendar_ndep: np.ndarray
-    calendar_prunt: np.ndarray
-    calendar_thint: np.ndarray
-    ndays: int
+    params: torch.Tensor  # the 59 parameters, in the order of Param
+    drivers: Drivers
 
     @property
-    def inputs(self) -> dict[str, np.ndarray]:
-        """The array arguments of `adbasfor.call.call_BASFOR_C`."""
-        return {
-            "params": self.params,
-            "matrix_weather": self.matrix_weather,
-            "calendar_fert": self.calendar_fert,
-            "calendar_ndep": self.calendar_ndep,
-            "calendar_prunt": self.calendar_prunt,
-            "calendar_thint": self.calendar_thint,
-        }
+    def ndays(self) -> int:
+        return len(self.drivers["weather"])
 
 
-def calendar(rows: list[tuple[float, float, float]]) -> np.ndarray:
-    """A management calendar; unused rows are -1."""
-    result = np.full((NCALENDAR, 3), -1, dtype=np.float64)
-    result[: len(rows)] = np.reshape(rows, (-1, 3))
-    return result
+def calendar(rows: list[tuple[float, float, float]]) -> torch.Tensor:
+    """A management calendar of shape (events, 3): year, doy, amount."""
+    return torch.tensor(rows, dtype=torch.float64).reshape(-1, NEVENT)
 
 
-def read_weather(path: Path, year: int, doy: int, ndays: int) -> np.ndarray:
-    """Weather from `ndays` days starting at the given date, padded with zeros to NMAXDAYS rows.
-
-    Columns: year, doy, GR, T, RAIN, WN, VP.
-    """
+def read_weather(path: Path, year: int, doy: int, ndays: int) -> torch.Tensor:
+    """Weather of `ndays` days starting at the given date, shape (ndays, 7) with the columns of Weather."""
     weather = pd.read_csv(path, sep=r"\s+", header=0, dtype=np.float64)
     start = 0
     while weather.iloc[start]["year"] < year:
@@ -128,9 +111,17 @@ def read_weather(path: Path, year: int, doy: int, ndays: int) -> np.ndarray:
     while weather.iloc[start]["doy"] < doy:
         start += 1
     selected = weather.iloc[start : start + ndays]
-    matrix = np.zeros((NMAXDAYS, NWEATHER), dtype=np.float64)
-    matrix[:ndays] = selected[["year", "doy", "GR", "T", "RAIN", "WN", "VP"]].to_numpy()
-    return matrix
+    if len(selected) < ndays:
+        raise ValueError(f"{path} has only {len(selected)} days from {year}-{doy}, the site needs {ndays}")
+    return torch.from_numpy(selected[[column.name for column in Weather]].to_numpy())
+
+
+def read_params(path: Path, column: int) -> torch.Tensor:
+    """One column (1-based) of parameters/parameters.txt, after checking its names against Param."""
+    parameters = pd.read_csv(path, sep="\t", header=0, index_col=0)
+    if list(parameters.index) != list(Param.__members__):
+        raise ValueError(f"the parameters in {path} differ from adbasfor.Param")
+    return torch.from_numpy(parameters.iloc[:, column - 1].to_numpy(dtype=np.float64, copy=True))
 
 
 def load_site(name: str, basfor: Path) -> Site:
@@ -138,17 +129,18 @@ def load_site(name: str, basfor: Path) -> Site:
     if name not in SETTINGS:
         raise ValueError(f"site must be one of {SITES}, got {name!r}")
     settings = SETTINGS[name]
-    parameters = pd.read_csv(basfor / "parameters/parameters.txt", sep="\t", header=0, index_col=0)
     weather = basfor / f"weather/weather_{name}.txt"
     return Site(
         name=name,
         variant=settings.variant,
-        params=parameters.iloc[:, settings.parameter_column - 1].to_numpy(dtype=np.float64, copy=True),
-        parameter_names=list(parameters.index),
-        matrix_weather=read_weather(weather, settings.start_year, settings.start_doy, settings.ndays),
-        calendar_fert=calendar([]),
-        calendar_ndep=calendar([(year, doy, value / PER_DAY) for year, doy, value in settings.n_deposition]),
-        calendar_prunt=calendar([]),
-        calendar_thint=calendar(settings.thinning),
-        ndays=settings.ndays,
+        params=read_params(basfor / "parameters/parameters.txt", settings.parameter_column),
+        drivers=Drivers(
+            weather=read_weather(weather, settings.start_year, settings.start_doy, settings.ndays),
+            fertilisation=calendar([]),
+            n_deposition=calendar(
+                [(year, doy, value / PER_DAY) for year, doy, value in settings.n_deposition]
+            ),
+            pruning=calendar([]),
+            thinning=calendar(settings.thinning),
+        ),
     )

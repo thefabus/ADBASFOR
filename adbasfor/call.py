@@ -1,11 +1,27 @@
-"""Calls of the compiled model (BASFOR_C) and of its Enzyme derivative (dBASFOR_C) through cffi."""
+"""Calls of the compiled model (BASFOR_C) and of its Enzyme derivative (dBASFOR_C) through cffi.
+
+Both take the six inputs in the sizes the Fortran code declares, in the order of `_SHAPES`:
+params padded to PARAM_SLOTS, weather to NMAXDAYS rows, each calendar to CALENDAR_ROWS rows.
+`adbasfor.ADBASFOR` brings the caller's inputs to these sizes.
+"""
 
 from pathlib import Path
 
 import numpy as np
 from cffi import FFI
 
-from .general import NCALENDAR, NMAXDAYS, NOUT, NPARAMS, NWEATHER, VARIANTS, Variant, check_variant
+from .schema import (
+    CALENDAR_ROWS,
+    CALENDARS,
+    NEVENT,
+    NMAXDAYS,
+    NOUT,
+    NWEATHER,
+    PARAM_SLOTS,
+    VARIANTS,
+    Variant,
+    check_variant,
+)
 
 _CDEF = """
 void BASFOR_C(double *params, double *matrix_weather,
@@ -30,31 +46,24 @@ _LIBRARIES = {
     variant: ffi.dlopen(str(Path(__file__).parent / "lib" / f"BASFOR_{variant}.so")) for variant in VARIANTS
 }
 
-_CALENDAR_SHAPE = (NCALENDAR, 3)
+# The shapes the Fortran code declares. A wrong shape would make it read or write past the
+# arrays, so the calls check them, although `adbasfor.boundary` already produced these shapes.
+_SHAPES = {
+    "params": (PARAM_SLOTS,),
+    "weather": (NMAXDAYS, NWEATHER),
+    **{name: (CALENDAR_ROWS, NEVENT) for name in CALENDARS},
+}
 
 
-def _prepare(
-    params, matrix_weather, calendar_fert, calendar_ndep, calendar_prunt, calendar_thint, ndays
-) -> dict[str, np.ndarray]:
-    """Validate the inputs and return them as float64 arrays in Fortran order, params padded."""
+def _prepare(arrays, ndays: int) -> dict[str, np.ndarray]:
+    """The six inputs as float64 arrays in Fortran order, after checking their Fortran shapes."""
     if not 0 < ndays <= NMAXDAYS:
         raise ValueError(f"ndays must be in 1..{NMAXDAYS}, got {ndays}")
-    arrays = {
-        "params": np.asarray(params, dtype=np.float64),
-        "matrix_weather": np.asarray(matrix_weather, dtype=np.float64),
-        "calendar_fert": np.asarray(calendar_fert, dtype=np.float64),
-        "calendar_ndep": np.asarray(calendar_ndep, dtype=np.float64),
-        "calendar_prunt": np.asarray(calendar_prunt, dtype=np.float64),
-        "calendar_thint": np.asarray(calendar_thint, dtype=np.float64),
-    }
-    if arrays["params"].ndim == 1 and len(arrays["params"]) <= NPARAMS:
-        arrays["params"] = np.pad(arrays["params"], (0, NPARAMS - len(arrays["params"])))
-    expected = {"params": (NPARAMS,), "matrix_weather": (NMAXDAYS, NWEATHER)}
-    expected |= {name: _CALENDAR_SHAPE for name in arrays if name.startswith("calendar_")}
-    for name, shape in expected.items():
-        if arrays[name].shape != shape:
-            raise ValueError(f"{name} must have shape {shape}, got {arrays[name].shape}")
-    return {name: np.asfortranarray(array) for name, array in arrays.items()}
+    prepared = {name: np.asfortranarray(a, dtype=np.float64) for name, a in zip(_SHAPES, arrays, strict=True)}
+    for name, array in prepared.items():
+        if array.shape != _SHAPES[name]:
+            raise ValueError(f"{name} must have the Fortran shape {_SHAPES[name]}, got {array.shape}")
+    return prepared
 
 
 def _pointer(array: np.ndarray):
@@ -62,48 +71,23 @@ def _pointer(array: np.ndarray):
     return ffi.cast("double *", ffi.from_buffer(array.T))
 
 
-def call_BASFOR_C(
-    params,
-    matrix_weather,
-    calendar_fert,
-    calendar_ndep,
-    calendar_prunt,
-    calendar_thint,
-    ndays: int,
-    *,
-    variant: Variant,
-) -> np.ndarray:
-    """Run the model variant; returns the output of shape (ndays, NOUT)."""
+def call_BASFOR_C(*arrays, ndays: int, variant: Variant) -> np.ndarray:
+    """Run the model variant on the six inputs; returns the output of shape (ndays, NOUT)."""
     library = _LIBRARIES[check_variant(variant)]
-    args = _prepare(
-        params, matrix_weather, calendar_fert, calendar_ndep, calendar_prunt, calendar_thint, ndays
-    )
+    args = _prepare(arrays, ndays)
     y = np.zeros((ndays, NOUT), dtype=np.float64, order="F")
     library.BASFOR_C(*(_pointer(a) for a in args.values()), ndays, NOUT, _pointer(y))
     return y
 
 
-def call_dBASFOR_C(
-    params,
-    matrix_weather,
-    calendar_fert,
-    calendar_ndep,
-    calendar_prunt,
-    calendar_thint,
-    ndays: int,
-    y,
-    *,
-    variant: Variant,
-) -> tuple[np.ndarray, ...]:
+def call_dBASFOR_C(*arrays, ndays: int, y, variant: Variant) -> tuple[np.ndarray, ...]:
     """Reverse-mode gradient of sum(y * output) with respect to each input.
 
     `y` holds the weights (the gradient of the loss with respect to the output), shape (ndays, NOUT).
-    Returns the gradients of the six inputs, in their order; the one of `params` is padded to NPARAMS.
+    Returns the gradients of the six inputs, in their order and Fortran shapes.
     """
     library = _LIBRARIES[check_variant(variant)]
-    args = _prepare(
-        params, matrix_weather, calendar_fert, calendar_ndep, calendar_prunt, calendar_thint, ndays
-    )
+    args = _prepare(arrays, ndays)
     y = np.asfortranarray(y, dtype=np.float64)
     if y.shape != (ndays, NOUT):
         raise ValueError(f"y must have shape {(ndays, NOUT)}, got {y.shape}")
