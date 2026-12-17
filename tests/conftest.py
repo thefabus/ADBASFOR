@@ -14,6 +14,8 @@ BASFOR = Path(__file__).parent.parent / "basfor"
 # One site per variant, for the tests that run per variant rather than per site.
 SITE_OF_VARIANT: dict[Variant, str] = {"coniferous": "CONIFEROUS-1", "deciduous": "DECIDUOUS-1"}
 
+SHORT_DAYS = 400  # long enough to cross a year boundary, short enough to run in milliseconds
+
 
 @cache
 def cached_site(name: str) -> Site:
@@ -57,3 +59,16 @@ def site_run(name: str) -> SiteRun:
 def site(request) -> SiteRun:
     """The site of each variant in turn."""
     return site_run(request.param)
+
+
+@pytest.fixture
+def inputs() -> dict[str, torch.Tensor]:
+    """Fresh float64 tensors of the first SHORT_DAYS days of CONIFEROUS-1: `model(**inputs)`."""
+    site = cached_site("CONIFEROUS-1")
+    drivers = {**site.drivers, "weather": site.drivers["weather"][:SHORT_DAYS]}
+    return {name: x.clone() for name, x in {"params": site.params, **drivers}.items()}
+
+
+@pytest.fixture(scope="session")
+def model() -> ADBASFOR:
+    return ADBASFOR("coniferous")

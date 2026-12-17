@@ -1,0 +1,117 @@
+"""Shapes, dtypes, layouts and devices of the public interface, and its use behind a network."""
+
+import pytest
+import torch
+from conftest import SHORT_DAYS
+from torch import nn
+
+from adbasfor import ADBASFOR, Output, Param
+
+
+def gradients(model, inputs, ndays=None):
+    """Output and the gradient of its mean GPP with respect to every floating input."""
+    inputs = {name: x.detach().clone().requires_grad_(x.is_floating_point()) for name, x in inputs.items()}
+    output = model(**inputs, ndays=ndays)
+    output[:, Output.GPP_gCm2d].mean().backward()
+    return output, {name: x.grad for name, x in inputs.items()}
+
+
+def test_keyword_only_drivers(model, inputs):
+    params = inputs.pop("params")
+    with pytest.raises(TypeError):
+        model(params, *inputs.values())
+
+
+def test_output_and_gradients_have_the_shapes_of_the_caller(model, inputs):
+    output, grads = gradients(model, inputs)
+    assert output.shape == (SHORT_DAYS, len(Output))
+    for name, x in inputs.items():
+        assert grads[name].shape == x.shape, name
+    assert grads["params"].count_nonzero() > 0
+    assert grads["weather"].count_nonzero() > 0
+
+
+def test_ndays_runs_the_first_days_only(model, inputs):
+    full = model(**inputs)
+    output, grads = gradients(model, inputs, ndays=100)
+    torch.testing.assert_close(output, full[:100], rtol=0, atol=0)
+    assert grads["weather"].shape == (SHORT_DAYS, 7)
+    assert grads["weather"][100:].count_nonzero() == 0
+
+
+def test_empty_calendars_mean_no_events(model, inputs):
+    """The site has no fertilisation or pruning; padding the empty calendars must add no event."""
+    assert inputs["fertilisation"].shape == inputs["pruning"].shape == (0, 3)
+    output, grads = gradients(model, inputs)
+    assert torch.isfinite(output).all()
+    assert grads["fertilisation"].shape == (0, 3)
+
+
+def test_calendar_with_100_events(model, inputs):
+    """Unused events (year -1) fill the calendar to the size BASFOR declares; the result is the same."""
+    padding = torch.full((100 - len(inputs["thinning"]), 3), -1.0, dtype=torch.float64)
+    full = {**inputs, "thinning": torch.cat([inputs["thinning"], padding])}
+    torch.testing.assert_close(model(**full), model(**inputs), rtol=0, atol=0)
+
+
+def test_integer_calendars(model, inputs):
+    inputs["thinning"] = torch.tensor([[1900, 200, 0]])
+    output, grads = gradients(model, inputs)
+    assert torch.isfinite(output).all()
+    assert grads["thinning"] is None  # integer tensors take no gradient
+
+
+def test_float32_matches_float64(model, inputs):
+    """Float32 inputs give the float64 result of the same (rounded) values, in float32."""
+    single = {name: x.float() for name, x in inputs.items()}
+    double = {name: x.double() for name, x in single.items()}
+    output32, grads32 = gradients(model, single)
+    output64, grads64 = gradients(model, double)
+    assert output32.dtype == torch.float32
+    torch.testing.assert_close(output32, output64.float())
+    for name in inputs:
+        assert grads32[name].dtype == torch.float32, name
+        torch.testing.assert_close(grads32[name], grads64[name].float(), msg=name)
+
+
+def test_non_contiguous_inputs(model, inputs):
+    """Transposed and strided views give the same output and gradients as contiguous copies."""
+    views = {
+        "params": torch.stack([inputs["params"], inputs["params"]], dim=1)[:, 0],
+        "weather": inputs["weather"].T.contiguous().T,
+        "n_deposition": torch.repeat_interleave(inputs["n_deposition"], 2, dim=0)[::2],
+    }
+    assert not any(view.is_contiguous() for view in views.values())
+    expected, expected_grads = gradients(model, inputs)
+    output, grads = gradients(model, {**inputs, **views})
+    torch.testing.assert_close(output, expected, rtol=0, atol=0)
+    for name in inputs:
+        torch.testing.assert_close(grads[name], expected_grads[name], rtol=0, atol=0, msg=name)
+
+
+def test_parameters_from_a_network(model, inputs):
+    """A layer predicts relative changes of the parameters; the loss gradient reaches its weights."""
+    torch.manual_seed(0)
+    layer = nn.Linear(4, len(Param))
+    nn.init.normal_(layer.weight, std=0.01)
+    features = torch.randn(4)
+    params = inputs.pop("params").float() * torch.exp(layer(features))
+    output = model(params, **inputs)
+    output[:, Output.GPP_gCm2d].mean().backward()
+    assert output.dtype == torch.float32
+    assert torch.isfinite(layer.weight.grad).all()
+    assert layer.weight.grad.count_nonzero() > 0
+    assert layer.bias.grad[Param.LUEMAX] != 0
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
+def test_cuda_tensors_are_run_on_the_cpu(model, inputs):
+    params = inputs.pop("params").cuda().requires_grad_()
+    output = model(params, **inputs)
+    assert output.device == params.device
+    output.sum().backward()
+    assert params.grad.device == params.device
+
+
+def test_variant_is_shown():
+    assert repr(ADBASFOR("deciduous")) == "ADBASFOR(variant='deciduous')"
