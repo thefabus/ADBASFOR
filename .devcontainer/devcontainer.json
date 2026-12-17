@@ -9,7 +9,6 @@
 		"vscode": {
 			"extensions": [
 				"ms-python.python",
-				"ms-toolsai.jupyter",
 				"fortran-lang.linter-gfortran",
 				"ms-vscode.cpptools"
 			],

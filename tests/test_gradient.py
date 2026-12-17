@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from adbasfor import ADBASFOR
-from adbasfor.general import NOUT, outputNames
+from adbasfor.general import NOUT, OUTPUT_NAMES
 
 STEPS = (1e-4, 1e-5, 1e-6)
 LAST_DECADE = slice(-3650, None)
@@ -15,7 +15,7 @@ WEATHER_COLUMNS = {"radiation": 2, "temperature": 3, "rain": 4, "wind": 5, "vapo
 def output_weights(site, output):
     """Weights that select the mean of one output over the last ten years."""
     weights = np.zeros((site.ndays, NOUT))
-    weights[LAST_DECADE, outputNames.index(output)] = 1 / 3650
+    weights[LAST_DECADE, OUTPUT_NAMES.index(output)] = 1 / 3650
     return weights
 
 
@@ -46,9 +46,9 @@ def parameter_differences(site):
     return np.array([finite_differences(site, "params", row) for row in np.diag(params)])
 
 
-@pytest.mark.parametrize("output", outputNames[3:])
+@pytest.mark.parametrize("output", OUTPUT_NAMES[3:])
 def test_parameters(site, output, output_means, parameter_differences):
-    column = outputNames.index(output)
+    column = OUTPUT_NAMES.index(output)
     gradient = site.gradient(output_weights(site, output))["params"] * site.inputs["params"]
     for index, name in enumerate(site.parameter_names):
         numeric = parameter_differences[index, :, column]
@@ -56,7 +56,7 @@ def test_parameters(site, output, output_means, parameter_differences):
 
 
 def assert_gpp_gradient(site, output_means, name, direction):
-    column = outputNames.index("GPP_gCm2d")
+    column = OUTPUT_NAMES.index("GPP_gCm2d")
     analytic = np.sum(site.gradient(output_weights(site, "GPP_gCm2d"))[name] * direction)
     numeric = finite_differences(site, name, direction)[:, column]
     assert analytic != 0

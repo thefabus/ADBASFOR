@@ -10,7 +10,6 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
   "cffi>=1.16",
-  "loky>=3.4",
   "numpy>=1.26",
   "pandas>=2.2",
   "torch>=2.4",
@@ -35,4 +34,11 @@ torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".", "notebooks", "examples"]
+pythonpath = ["examples"]
+
+[tool.ruff]
+line-length = 110
+extend-exclude = ["basfor"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

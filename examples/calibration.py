@@ -5,7 +5,6 @@ calibration in basfor/BC/BC_BASFOR_MCMC_init_general.R for the site CONIFEROUS-1
 """
 
 import math
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,12 +13,12 @@ import pandas as pd
 import torch
 
 from adbasfor import ADBASFOR
-from adbasfor.general import outputNames
+from adbasfor.general import OUTPUT_NAMES
+from adbasfor.sites import load_coniferous_1
 
 ROOT = Path(__file__).parent.parent
 BASFOR = ROOT / "basfor"
-sys.path.insert(0, str(ROOT / "notebooks"))
-import site_settings_coniferous_1 as site  # noqa: E402
+site = load_coniferous_1(BASFOR)
 
 INTERVAL = 30  # days; daily measurements are compared as 30-day means
 RELATIVE_ERROR = 0.3
@@ -37,7 +36,7 @@ class Observations:
     error: torch.Tensor
 
     def simulated(self, output: torch.Tensor) -> torch.Tensor:
-        column = output[:, outputNames.index(self.output)]
+        column = output[:, OUTPUT_NAMES.index(self.output)]
         return column.unfold(0, self.days, 1)[self.rows].mean(dim=1)
 
     def squared_residuals(self, output: torch.Tensor) -> torch.Tensor:
@@ -55,7 +54,7 @@ class Observations:
 
 def row_of(year, doy) -> np.ndarray:
     """Row of a date in the model output, which starts on 1 January 1900."""
-    dates = pd.MultiIndex.from_arrays(site.matrix_weather[: site.NDAYS, :2].astype(int).T)
+    dates = pd.MultiIndex.from_arrays(site.matrix_weather[: site.ndays, :2].astype(int).T)
     return dates.get_indexer(pd.MultiIndex.from_arrays([year, doy]))
 
 
@@ -110,20 +109,16 @@ class Calibration:
         self.low = torch.tensor(prior["low"].to_numpy())
         self.range = torch.tensor((prior["high"] - prior["low"]).to_numpy())
         self.prior_mode = (torch.tensor(prior["mode"].to_numpy()) - self.low) / self.range
-        self.positions = torch.tensor(site.df_params.index.get_indexer(prior.index))
+        self.positions = torch.tensor(pd.Index(site.parameter_names).get_indexer(prior.index))
         self.defaults = torch.tensor(site.params, dtype=torch.float64)
         self.observations = {data.output: data for data in load_observations()}
         self.model = ADBASFOR()
-        self.inputs = [
-            torch.tensor(x)
-            for x in (site.matrix_weather, site.calendar_fert, site.calendar_Ndep,
-                      site.calendar_prunT, site.calendar_thinT)
-        ]  # fmt: skip
+        self.inputs = [torch.tensor(x) for x in list(site.inputs.values())[1:]]  # all but the parameters
         self.beta = torch.distributions.Beta(1 + 4 * self.prior_mode, 5 - 4 * self.prior_mode)
 
     def run(self, scaled: torch.Tensor) -> torch.Tensor:
         params = self.defaults.index_put((self.positions,), self.low + scaled * self.range)
-        return self.model(params, *self.inputs, torch.tensor(site.NDAYS))
+        return self.model(params, *self.inputs, torch.tensor(site.ndays))
 
     def log_likelihood(self, output: torch.Tensor) -> torch.Tensor:
         return sum(data.log_likelihood(output) for data in self.observations.values())

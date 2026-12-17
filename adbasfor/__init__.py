@@ -1,52 +1,67 @@
-from .general import NOUT
-from .call import call_BASFOR_C, call_dBASFOR_C, submit
+"""The Fortran forest model BASFOR as a differentiable PyTorch operation."""
 
 import torch
-import torch.nn as nn
-import numpy as np
+from torch import nn
+
+from .call import call_BASFOR_C, call_dBASFOR_C
+from .general import NOUT, OUTPUT_NAMES
+
+__all__ = ["ADBASFOR", "NOUT", "OUTPUT_NAMES", "adbasfor_op"]
+
 
 @torch.library.custom_op("adbasfor::adbasfor", mutates_args=[], device_types="cpu")
-def adbasfor_op(params: torch.Tensor, matrix_weather: torch.Tensor, calendar_fert: torch.Tensor, calendar_Ndep: torch.Tensor, calendar_prunT: torch.Tensor, calendar_thinT: torch.Tensor, ndays: torch.Tensor) -> torch.Tensor:
-    device = params.device
+def adbasfor_op(
+    params: torch.Tensor,
+    matrix_weather: torch.Tensor,
+    calendar_fert: torch.Tensor,
+    calendar_ndep: torch.Tensor,
+    calendar_prunt: torch.Tensor,
+    calendar_thint: torch.Tensor,
+    ndays: torch.Tensor,
+) -> torch.Tensor:
+    """Run BASFOR (coniferous) for `ndays` days; returns the output of shape (ndays, NOUT)."""
     output = call_BASFOR_C(
         params.cpu().numpy(),
         matrix_weather.cpu().numpy(),
         calendar_fert.cpu().numpy(),
-        calendar_Ndep.cpu().numpy(),
-        calendar_prunT.cpu().numpy(),
-        calendar_thinT.cpu().numpy(),
-        ndays.cpu().item()
+        calendar_ndep.cpu().numpy(),
+        calendar_prunt.cpu().numpy(),
+        calendar_thint.cpu().numpy(),
+        ndays.cpu().item(),
     )
-    return torch.from_numpy(output).to(device)
+    return torch.from_numpy(output).to(params.device)
 
-"""
-@adbasfor_op.register_fake
-def _(params: torch.Tensor, *args) -> torch.Tensor:
-    return params.new_empty((NDAYS, NOUT))
-"""
 
-def backward(ctx, grad_output):
-    saved = ctx.saved_tensors
+def _backward(ctx, grad_output):
+    *arrays, ndays = (x.detach().numpy() for x in ctx.saved_tensors)
+    grads = list(call_dBASFOR_C(*arrays, ndays=int(ndays), y=grad_output.cpu().detach().numpy()))
+    grads[0] = grads[0][: arrays[0].size]  # drop the padding of the parameter vector
+    return (*(torch.from_numpy(g) for g in grads), None)  # no gradient for ndays
 
-    saved = [x.detach().numpy() for x in saved]
-    saved[-1] = int(saved[-1]) # ndays
-    
-    grad_input = list(call_dBASFOR_C(*saved, y=grad_output.cpu().detach().numpy()))
 
-    grad_input[0] = grad_input[0][:saved[0].size] # params
-    grad_input = [torch.from_numpy(x) for x in grad_input]
-    grad_input += [None] # ndays
-
-    return tuple(grad_input)
-
-def setup_context(ctx, inputs, output):
+def _setup_context(ctx, inputs, output):
     ctx.save_for_backward(*inputs)
 
-adbasfor_op.register_autograd(backward, setup_context=setup_context)
+
+adbasfor_op.register_autograd(_backward, setup_context=_setup_context)
+
 
 class ADBASFOR(nn.Module):
-    def __init__(self):
-        super().__init__()
-    
-    def forward(self, *args, **kwargs):
-        return adbasfor_op(*args, **kwargs)
+    """BASFOR as a module: `forward` takes the arguments of `adbasfor_op`.
+
+    Gradients flow to the parameters, weather and the management calendars, but not to `ndays`.
+    """
+
+    def forward(
+        self,
+        params: torch.Tensor,
+        matrix_weather: torch.Tensor,
+        calendar_fert: torch.Tensor,
+        calendar_ndep: torch.Tensor,
+        calendar_prunt: torch.Tensor,
+        calendar_thint: torch.Tensor,
+        ndays: torch.Tensor,
+    ) -> torch.Tensor:
+        return adbasfor_op(
+            params, matrix_weather, calendar_fert, calendar_ndep, calendar_prunt, calendar_thint, ndays
+        )

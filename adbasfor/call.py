@@ -1,10 +1,13 @@
+"""Calls of the compiled model (BASFOR_C) and of its Enzyme derivative (dBASFOR_C) through cffi."""
+
+from pathlib import Path
+
 import numpy as np
-import os
-from types import SimpleNamespace
+from cffi import FFI
 
-from .general import NMAXDAYS, NOUT
+from .general import NCALENDAR, NMAXDAYS, NOUT, NPARAMS, NWEATHER
 
-C_SRC = """
+_CDEF = """
 void BASFOR_C(double *params, double *matrix_weather,
                 double *calendar_fert, double *calendar_ndep,
                 double *calendar_prunt, double *calendar_thint,
@@ -19,102 +22,71 @@ void dBASFOR_C(double *params, double *dparams,
                 int ndays, int nout, double *y, double *dy);
 """
 
-#from basfor_cffi import lib, ffi
-
-_here = os.path.dirname(__file__)
-_so_path = os.path.join(_here, "lib", "BASFOR_conif.so")
-
-from cffi import FFI
 ffi = FFI()
-lib = ffi.dlopen(_so_path)
-ffi.cdef(C_SRC)
+ffi.cdef(_CDEF)
+lib = ffi.dlopen(str(Path(__file__).parent / "lib" / "BASFOR_conif.so"))
 
-def assert_eq(a, b):
-    assert a == b, f"Assertion failed: {a} != {b}"
+_CALENDAR_SHAPE = (NCALENDAR, 3)
 
-def assert_shapes(args: SimpleNamespace):
-    args.params = np.pad(args.params, (0, max(0, 100 - len(args.params))), mode='constant', constant_values=0)
-    assert_eq(args.params.shape, (100,))
-    assert_eq(args.matrix_weather.shape, (NMAXDAYS, 7))
-    assert_eq(args.calendar_fert.shape, (100, 3))
-    assert_eq(args.calendar_ndep.shape, (100, 3))
-    assert_eq(args.calendar_prunt.shape, (100, 3))
-    assert_eq(args.calendar_thint.shape, (100, 3))
-    assert_eq(args.y.shape, (args.ndays, NOUT))
-    assert args.ndays <= NMAXDAYS
 
-def as_fortran(args: SimpleNamespace):
-    for k, v in vars(args).items():
-        if isinstance(v, np.ndarray):
-            setattr(args, k, np.asfortranarray(v, dtype=np.float64))
-    return args
+def _prepare(
+    params, matrix_weather, calendar_fert, calendar_ndep, calendar_prunt, calendar_thint, ndays
+) -> dict[str, np.ndarray]:
+    """Validate the inputs and return them as float64 arrays in Fortran order, params padded."""
+    if not 0 < ndays <= NMAXDAYS:
+        raise ValueError(f"ndays must be in 1..{NMAXDAYS}, got {ndays}")
+    arrays = {
+        "params": np.asarray(params, dtype=np.float64),
+        "matrix_weather": np.asarray(matrix_weather, dtype=np.float64),
+        "calendar_fert": np.asarray(calendar_fert, dtype=np.float64),
+        "calendar_ndep": np.asarray(calendar_ndep, dtype=np.float64),
+        "calendar_prunt": np.asarray(calendar_prunt, dtype=np.float64),
+        "calendar_thint": np.asarray(calendar_thint, dtype=np.float64),
+    }
+    if arrays["params"].ndim == 1 and len(arrays["params"]) <= NPARAMS:
+        arrays["params"] = np.pad(arrays["params"], (0, NPARAMS - len(arrays["params"])))
+    expected = {"params": (NPARAMS,), "matrix_weather": (NMAXDAYS, NWEATHER)}
+    expected |= {name: _CALENDAR_SHAPE for name in arrays if name.startswith("calendar_")}
+    for name, shape in expected.items():
+        if arrays[name].shape != shape:
+            raise ValueError(f"{name} must have shape {shape}, got {arrays[name].shape}")
+    return {name: np.asfortranarray(array) for name, array in arrays.items()}
 
-def zeros_like(args: SimpleNamespace):
-    dargs = SimpleNamespace()
-    for k, v in vars(args).items():
-        if isinstance(v, np.ndarray):
-            setattr(dargs, k, np.zeros_like(v, dtype=np.float64))
-    return dargs
 
-def cast(nda):
-    return ffi.cast("double *", ffi.from_buffer(nda.T))
+def _pointer(array: np.ndarray):
+    """Pointer to the memory of a Fortran-ordered array; the transpose is C-contiguous."""
+    return ffi.cast("double *", ffi.from_buffer(array.T))
 
-def call_BASFOR_C(params, matrix_weather, calendar_fert, calendar_ndep,
-                  calendar_prunt, calendar_thint, ndays):
-    
-    args = SimpleNamespace(**locals())
-    args.y = np.zeros((ndays, NOUT), dtype=np.float64)
 
-    assert_shapes(args)
-    args = as_fortran(args)
-    
-    # Call the Fortran function
-    lib.BASFOR_C(
-        cast(args.params),
-        cast(args.matrix_weather),
-        cast(args.calendar_fert),
-        cast(args.calendar_ndep), 
-        cast(args.calendar_prunt), 
-        cast(args.calendar_thint),
-        ndays, 
-        NOUT, 
-        cast(args.y)
+def call_BASFOR_C(
+    params, matrix_weather, calendar_fert, calendar_ndep, calendar_prunt, calendar_thint, ndays: int
+) -> np.ndarray:
+    """Run the model; returns the output of shape (ndays, NOUT)."""
+    args = _prepare(
+        params, matrix_weather, calendar_fert, calendar_ndep, calendar_prunt, calendar_thint, ndays
     )
+    y = np.zeros((ndays, NOUT), dtype=np.float64, order="F")
+    lib.BASFOR_C(*(_pointer(a) for a in args.values()), ndays, NOUT, _pointer(y))
+    return y
 
-    return args.y
 
-def call_dBASFOR_C(params, matrix_weather, calendar_fert, calendar_ndep,
-                   calendar_prunt, calendar_thint, ndays, y):
-    
-    args = SimpleNamespace(**locals())
+def call_dBASFOR_C(
+    params, matrix_weather, calendar_fert, calendar_ndep, calendar_prunt, calendar_thint, ndays: int, y
+) -> tuple[np.ndarray, ...]:
+    """Reverse-mode gradient of sum(y * output) with respect to each input.
 
-    assert_shapes(args)
-    args = as_fortran(args)
-    dargs = zeros_like(args)
-
-    y = dargs.y
-    dargs.y = args.y
-    args.y = y
-    
-    lib.dBASFOR_C(
-        cast(args.params), cast(dargs.params), 
-        cast(args.matrix_weather), cast(dargs.matrix_weather),
-        cast(args.calendar_fert), cast(dargs.calendar_fert), 
-        cast(args.calendar_ndep), cast(dargs.calendar_ndep),
-        cast(args.calendar_prunt), cast(dargs.calendar_prunt), 
-        cast(args.calendar_thint), cast(dargs.calendar_thint),
-        args.ndays, 
-        NOUT, 
-        cast(args.y), cast(dargs.y)
+    `y` holds the weights (the gradient of the loss with respect to the output), shape (ndays, NOUT).
+    Returns the gradients of the six inputs, in their order; the one of `params` is padded to NPARAMS.
+    """
+    args = _prepare(
+        params, matrix_weather, calendar_fert, calendar_ndep, calendar_prunt, calendar_thint, ndays
     )
-    
-    return (dargs.params, dargs.matrix_weather, dargs.calendar_fert, dargs.calendar_ndep, dargs.calendar_prunt, dargs.calendar_thint)
-
-def submit(fn, *args, **kwargs):
-    from loky import get_reusable_executor
-    executor = get_reusable_executor(max_workers=1)
-    def wrap():
-        return fn(*args, **kwargs)
-    output = executor.submit(wrap).result()
-    executor.shutdown()
-    return output
+    y = np.asfortranarray(y, dtype=np.float64)
+    if y.shape != (ndays, NOUT):
+        raise ValueError(f"y must have shape {(ndays, NOUT)}, got {y.shape}")
+    grads = {name: np.zeros_like(a) for name, a in args.items()}
+    # Enzyme's reverse mode takes the output as a scratch array and the output weights as its shadow.
+    scratch = np.zeros_like(y)
+    pointers = [p for name, a in args.items() for p in (_pointer(a), _pointer(grads[name]))]
+    lib.dBASFOR_C(*pointers, ndays, NOUT, _pointer(scratch), _pointer(y))
+    return tuple(grads.values())

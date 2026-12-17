@@ -1,14 +1,17 @@
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import pytest
-import site_settings_coniferous_1 as site_settings
 
 from adbasfor.call import call_BASFOR_C, call_dBASFOR_C
+from adbasfor.sites import load_coniferous_1
+
+BASFOR = Path(__file__).parent.parent / "basfor"
 
 
 @dataclass(frozen=True)
-class Site:
+class SiteRun:
     """The example site CONIFEROUS-1, with helpers to run the compiled model."""
 
     inputs: dict[str, np.ndarray]
@@ -28,16 +31,6 @@ class Site:
 
 
 @pytest.fixture(scope="session")
-def site() -> Site:
-    return Site(
-        inputs={
-            "params": site_settings.params.astype(np.float64),
-            "matrix_weather": site_settings.matrix_weather,
-            "calendar_fert": site_settings.calendar_fert,
-            "calendar_ndep": site_settings.calendar_Ndep,
-            "calendar_prunt": site_settings.calendar_prunT,
-            "calendar_thint": site_settings.calendar_thinT,
-        },
-        ndays=site_settings.NDAYS,
-        parameter_names=list(site_settings.df_params.index),
-    )
+def site() -> SiteRun:
+    coniferous_1 = load_coniferous_1(BASFOR)
+    return SiteRun(coniferous_1.inputs, coniferous_1.ndays, coniferous_1.parameter_names)
