@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 from cffi import FFI
 
-from .general import NCALENDAR, NMAXDAYS, NOUT, NPARAMS, NWEATHER
+from .general import NCALENDAR, NMAXDAYS, NOUT, NPARAMS, NWEATHER, VARIANTS, Variant, check_variant
 
 _CDEF = """
 void BASFOR_C(double *params, double *matrix_weather,
@@ -24,7 +24,11 @@ void dBASFOR_C(double *params, double *dparams,
 
 ffi = FFI()
 ffi.cdef(_CDEF)
-lib = ffi.dlopen(str(Path(__file__).parent / "lib" / "BASFOR_conif.so"))
+# Both libraries are loaded at import: dlopen is cheap, and a missing one fails at once, not mid-run.
+# Each is loaded with its own handle and keeps its own Fortran module state.
+_LIBRARIES = {
+    variant: ffi.dlopen(str(Path(__file__).parent / "lib" / f"BASFOR_{variant}.so")) for variant in VARIANTS
+}
 
 _CALENDAR_SHAPE = (NCALENDAR, 3)
 
@@ -59,25 +63,44 @@ def _pointer(array: np.ndarray):
 
 
 def call_BASFOR_C(
-    params, matrix_weather, calendar_fert, calendar_ndep, calendar_prunt, calendar_thint, ndays: int
+    params,
+    matrix_weather,
+    calendar_fert,
+    calendar_ndep,
+    calendar_prunt,
+    calendar_thint,
+    ndays: int,
+    *,
+    variant: Variant,
 ) -> np.ndarray:
-    """Run the model; returns the output of shape (ndays, NOUT)."""
+    """Run the model variant; returns the output of shape (ndays, NOUT)."""
+    library = _LIBRARIES[check_variant(variant)]
     args = _prepare(
         params, matrix_weather, calendar_fert, calendar_ndep, calendar_prunt, calendar_thint, ndays
     )
     y = np.zeros((ndays, NOUT), dtype=np.float64, order="F")
-    lib.BASFOR_C(*(_pointer(a) for a in args.values()), ndays, NOUT, _pointer(y))
+    library.BASFOR_C(*(_pointer(a) for a in args.values()), ndays, NOUT, _pointer(y))
     return y
 
 
 def call_dBASFOR_C(
-    params, matrix_weather, calendar_fert, calendar_ndep, calendar_prunt, calendar_thint, ndays: int, y
+    params,
+    matrix_weather,
+    calendar_fert,
+    calendar_ndep,
+    calendar_prunt,
+    calendar_thint,
+    ndays: int,
+    y,
+    *,
+    variant: Variant,
 ) -> tuple[np.ndarray, ...]:
     """Reverse-mode gradient of sum(y * output) with respect to each input.
 
     `y` holds the weights (the gradient of the loss with respect to the output), shape (ndays, NOUT).
     Returns the gradients of the six inputs, in their order; the one of `params` is padded to NPARAMS.
     """
+    library = _LIBRARIES[check_variant(variant)]
     args = _prepare(
         params, matrix_weather, calendar_fert, calendar_ndep, calendar_prunt, calendar_thint, ndays
     )
@@ -88,5 +111,5 @@ def call_dBASFOR_C(
     # Enzyme's reverse mode takes the output as a scratch array and the output weights as its shadow.
     scratch = np.zeros_like(y)
     pointers = [p for name, a in args.items() for p in (_pointer(a), _pointer(grads[name]))]
-    lib.dBASFOR_C(*pointers, ndays, NOUT, _pointer(scratch), _pointer(y))
+    library.dBASFOR_C(*pointers, ndays, NOUT, _pointer(scratch), _pointer(y))
     return tuple(grads.values())
