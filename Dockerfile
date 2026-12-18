@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 #   llvm ─┬─ enzyme            builds the Enzyme plugin
-#         └─ toolchain ─┬─ build     compiles the wheel
+#         └─ toolchain ─┬─ build     compiles the wheel and repairs it to a manylinux tag
 #                       └─ dev ─ test  adds gfortran and R, runs the tests
 #                                 └─ wheel   only the tested wheel, for `--output`
 
@@ -60,7 +60,12 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
 FROM toolchain AS build
 WORKDIR /src
 COPY . .
-RUN --mount=type=cache,target=/root/.cache/uv uv build --wheel --out-dir /dist
+# auditwheel checks that the libraries need nothing beyond the manylinux libraries (libc and libm)
+# and tags the wheel with the oldest glibc they run on; it needs patchelf even when it changes nothing.
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv build --wheel --out-dir /linux-dist \
+    && uv tool run --with patchelf==0.19.3.0 auditwheel@6.8.2 repair --wheel-dir /dist /linux-dist/*.whl \
+    && uv tool run auditwheel@6.8.2 show /dist/*.whl
 
 
 FROM toolchain AS dev
