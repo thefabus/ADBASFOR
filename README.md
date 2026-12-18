@@ -1,6 +1,8 @@
 # ADBASFOR
 EnzymeAD differentiated BASFOR model with PyTorch compatible Python package.
 
+This is a fork of [BASFOR 1.0](https://github.com/MarcelVanOijen/BASFOR) by Marcel van Oijen and David Cameron (Centre for Ecology & Hydrology, Edinburgh).
+
 1. Open the VSCode Dev Container. The docker build might take a while.
 
 2. Run R script: `Rscript run_BASFOR_CONIFEROUS-1.R`
