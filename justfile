@@ -20,7 +20,17 @@ docker-test:
 
 # Export the tested wheel into dist/, as CI does
 docker-wheel:
+    rm -rf dist
     docker build --target wheel --output dist .
+
+# Install the wheel in dist/ into clean Python images: the tests with uv, then a short run with pip
+docker-wheel-test *pythons="3.11 3.14":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for python in {{pythons}}; do
+        docker build --target wheel-test --build-arg TEST_PYTHON=$python --build-context wheel=dist .
+    done
+    docker build --target wheel-smoke --build-context wheel=dist .
 
 # Run the GitHub Actions workflow locally with act (https://github.com/nektos/act), on the host
 ci:

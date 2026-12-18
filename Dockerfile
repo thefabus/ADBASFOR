@@ -4,12 +4,18 @@
 #         └─ toolchain ─┬─ build     compiles the wheel and repairs it to a manylinux tag
 #                       └─ dev ─ test  adds gfortran and R, runs the tests
 #                                 └─ wheel   only the tested wheel, for `--output`
+#   wheel-test, wheel-smoke    the wheel in a clean Python, with uv and pytest or with plain pip;
+#                              `--build-context wheel=dist` tests an exported wheel instead
 
 # The LLVM major version of flang, clang, opt and the Enzyme plugin; CMakeLists.txt reads it from the
 # environment, so this is the only place it is set for Linux.
 ARG LLVM_VERSION=23
+# The Python of wheel-test and wheel-smoke, one of the python-* stages.
+ARG TEST_PYTHON=3.14
 
 FROM ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 AS uv
+FROM python:3.11-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1 AS python-3.11
+FROM python:3.14-slim-bookworm@sha256:b295aff0442bf828c71e01c8e6f4eab2076635fd84acc31099132efda6baffb7 AS python-3.14
 
 
 # Debian 12, lighter than Ubuntu. The manylinux tag does not depend on it, but on the newest glibc
@@ -91,3 +97,44 @@ RUN pytest -p no:cacheprovider
 # Taken from `test`, so that exporting the wheel also runs the tests.
 FROM scratch AS wheel
 COPY --from=test /dist /
+
+
+# The wheel resolved afresh, as a user gets it, into a Python without compilers, R or gfortran;
+# the reference tests skip.
+FROM python-$TEST_PYTHON AS wheel-test
+COPY --from=uv /uv /usr/local/bin/
+COPY --from=wheel / /dist
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system --torch-backend cpu /dist/*.whl pytest
+WORKDIR /app
+COPY pyproject.toml ./
+COPY basfor basfor
+COPY examples examples
+COPY tests tests
+RUN pytest -p no:cacheprovider
+
+
+# Plain pip, with torch from the CPU index (a later version on PyPI would also do, but is larger).
+FROM python-$TEST_PYTHON AS wheel-smoke
+COPY --from=wheel / /dist
+RUN pip install --no-cache-dir --root-user-action ignore \
+    --extra-index-url https://download.pytorch.org/whl/cpu /dist/*.whl
+WORKDIR /app
+COPY basfor/data basfor/data
+COPY basfor/parameters basfor/parameters
+COPY basfor/weather basfor/weather
+RUN <<EOF python
+from pathlib import Path
+
+import torch
+from adbasfor import ADBASFOR, Output, Param
+from adbasfor.sites import load_site
+
+site = load_site("CONIFEROUS-1", Path("basfor"))
+params = site.params.clone().requires_grad_()
+output = ADBASFOR(site.variant)(params, **{**site.drivers, "weather": site.drivers["weather"][:400]})
+output[:, Output.GPP_gCm2d].mean().backward()
+assert torch.isfinite(output).all() and torch.isfinite(params.grad).all()
+assert params.grad[Param.LUEMAX] > 0, "more light use efficiency must raise GPP"
+print(f"mean GPP {output[:, Output.GPP_gCm2d].mean():.3f} g/m2/d, d/dLUEMAX {params.grad[Param.LUEMAX]:.1f}")
+EOF
