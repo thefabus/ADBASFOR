@@ -5,16 +5,22 @@
 #                       └─ dev ─ test  adds gfortran and R, runs the tests
 #                                 └─ wheel   only the tested wheel, for `--output`
 
+# The LLVM major version of flang, clang, opt and the Enzyme plugin; CMakeLists.txt reads it from the
+# environment, so this is the only place it is set for Linux.
+ARG LLVM_VERSION=23
+
 FROM ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 AS uv
 
 
-FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f AS llvm
-ARG LLVM_VERSION=16
-ENV DEBIAN_FRONTEND=noninteractive
+# Debian 12, lighter than Ubuntu. The manylinux tag does not depend on it, but on the newest glibc
+# symbols the libraries use (exp, log and pow from glibc 2.29).
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS llvm
+ARG LLVM_VERSION
+ENV DEBIAN_FRONTEND=noninteractive LLVM_VERSION=$LLVM_VERSION
 ADD --chmod=644 https://apt.llvm.org/llvm-snapshot.gpg.key /etc/apt/keyrings/llvm.asc
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
-    && echo "deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-$LLVM_VERSION main" \
+    && echo "deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/bookworm/ llvm-toolchain-bookworm-$LLVM_VERSION main" \
         > /etc/apt/sources.list.d/llvm.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -22,27 +28,31 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 
+# The release Homebrew builds for macOS, so that both platforms differentiate with the same Enzyme.
 FROM llvm AS enzyme
 ARG ENZYME_VERSION=v0.0.318
+ADD --checksum=sha256:168da68003c0b256e11a9a8eed71a8bf94a1bb2e786e45436cac6480bfda4248 \
+    https://github.com/EnzymeAD/Enzyme/archive/refs/tags/$ENZYME_VERSION.tar.gz /enzyme.tar.gz
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        g++ git libzstd-dev llvm-$LLVM_VERSION-dev zlib1g-dev \
+    && apt-get install -y --no-install-recommends libzstd-dev llvm-$LLVM_VERSION-dev zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
-RUN git clone --depth 1 --branch $ENZYME_VERSION https://github.com/EnzymeAD/Enzyme /src \
+RUN mkdir /src && tar -xzf /enzyme.tar.gz -C /src --strip-components 1 \
     && cmake -S /src/enzyme -B /build -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_COMPILER=clang-$LLVM_VERSION \
+        -DCMAKE_CXX_COMPILER=clang++-$LLVM_VERSION \
         -DLLVM_DIR=/usr/lib/llvm-$LLVM_VERSION/lib/cmake/llvm \
         -DENZYME_CLANG=OFF \
     && cmake --build /build --target LLVMEnzyme-$LLVM_VERSION
 
 
 FROM llvm AS toolchain
-COPY --from=enzyme /build/Enzyme/LLVMEnzyme-$LLVM_VERSION.so /opt/enzyme/
+COPY --from=enzyme /build/Enzyme/LLVMEnzyme-*.so /opt/enzyme/
 COPY --from=uv /uv /usr/local/bin/
 # Outside the workspace, so that mounting the repository does not hide it.
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_PYTHON_INSTALL_DIR=/opt/python \
-    UV_PYTHON=3.12 \
+    UV_PYTHON=3.14 \
     UV_LINK_MODE=copy \
     PATH=/opt/venv/bin:$PATH
 

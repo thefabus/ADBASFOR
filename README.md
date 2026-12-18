@@ -36,7 +36,7 @@ To see every change to the original: `git diff 15f9752 HEAD:basfor`
 
 ## Build and test
 
-You need Docker; nothing else has to be installed.
+You need Docker; nothing else has to be installed. The build runs on Debian 12 with LLVM and flang 23 and Enzyme 0.0.318.
 
 - `docker build --target test .` builds the wheel and runs all tests against it.
 - `docker build --target wheel --output dist .` does the same and exports the tested wheel to `dist/`. CI (`.github/workflows/ci.yml`) runs this and ruff on every pull request; `just ci` runs the same workflow locally with [act](https://github.com/nektos/act).
