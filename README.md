@@ -39,11 +39,11 @@ for step in range(200):
     optimiser.step()
 ```
 
-`examples/calibration.py` is the original calibration problem in PyTorch, for both sites with calibration data; a test checks it against the R version.
+`examples/calibration.py` is the original calibration problem in PyTorch, for both sites with calibration data; a test checks it against the R version. [docs/benchmark.md](docs/benchmark.md) benchmarks the Enzyme gradient on that problem: one gradient of all 53 parameters costs about 5 model runs (0.095 s) against 54 for forward finite differences (0.97 s), and Adam with Enzyme gradients reaches a log posterior of -80 in 3 s, against 31 s with finite differences and -84 after about 3 minutes for the best sample of the original 10,000-iteration MCMC (which samples rather than maximises; the benchmark spells out the caveats).
 
 ## How it works
 
-CMake compiles the Fortran with flang to LLVM IR, links it with a small C++ entry point (`native/adbasfor.cpp`) that calls `__enzyme_autodiff`, and runs Enzyme on the merged module. The result is one shared library per variant holding the model and its reverse-mode derivative. Python loads it with cffi and registers it as a `torch.library.custom_op`, whose backward calls the derivative.
+CMake compiles the Fortran with flang to LLVM IR, links it with a small C++ entry point (`native/adbasfor.cpp`) that calls `__enzyme_autodiff`, and runs Enzyme on the merged module. The result is one shared library per variant holding the model and its reverse-mode derivative. Python loads it with cffi and registers it as a `torch.library.custom_op`, whose backward calls the derivative. One gradient of the log posterior costs about five model runs (0.095 s against 0.018 s on an M2 Max, see [docs/benchmark.md](docs/benchmark.md)), where finite differences need 54.
 ## Layout
 
 | Path | Content |

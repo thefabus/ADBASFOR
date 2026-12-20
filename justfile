@@ -32,6 +32,14 @@ docker-wheel-test *pythons="3.11 3.14":
     done
     docker build --target wheel-smoke --build-context wheel=dist .
 
+# Enzyme gradients against finite differences and the original R MCMC calibration (about 20 minutes); see docs/benchmark.md
+benchmark: build
+    python examples/benchmark_gradient.py
+    python examples/benchmark_optimise.py 240
+    native/build_reference.sh
+    for seed in 1 2 3; do SEED=$seed Rscript examples/benchmark_mcmc.R; done
+    python examples/benchmark_plot.py
+
 # Run the Linux x86-64 jobs of the GitHub Actions workflow locally with act (https://github.com/nektos/act), on the host
 ci:
     act -P ubuntu-latest=catthehacker/ubuntu:act-latest --matrix runner:ubuntu-latest --artifact-server-path /tmp/act-artifacts

@@ -19,7 +19,8 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "rust-just"]
+demo = ["matplotlib>=3.9", "scipy>=1.13"]
+dev = [{ include-group = "demo" }, "pytest>=8", "rust-just"]
 
 [tool.scikit-build]
 cmake.version = ">=3.22"

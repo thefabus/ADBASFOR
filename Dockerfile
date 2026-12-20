@@ -76,7 +76,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 FROM toolchain AS dev
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends gfortran git r-base-core \
+    && apt-get install -y --no-install-recommends gfortran git r-base-core r-cran-mass \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /workspace
 COPY pyproject.toml uv.lock ./
