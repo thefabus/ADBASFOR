@@ -18,7 +18,7 @@ except ImportError as error:
     ) from error
 
 from adbasfor import _native
-from adbasfor.core import INPUTS, check_finite, check_inputs
+from adbasfor.core import INPUTS, check_dtype, check_finite, check_inputs
 from adbasfor.schema import VARIANTS, Variant, check_variant
 
 __all__ = ["ADBASFOR"]
@@ -65,13 +65,11 @@ def _register(variant: Variant) -> torch.library.CustomOpDef:
 OPS: dict[Variant, torch.library.CustomOpDef] = {variant: _register(variant) for variant in VARIANTS}
 
 
-def _check_tensor(name: str, tensor, floating: bool) -> None:
+def _check_tensor(name: str, tensor) -> None:
     if not isinstance(tensor, torch.Tensor):
         raise TypeError(f"{name} must be a torch.Tensor, got {type(tensor).__name__}")
-    if floating and not tensor.is_floating_point():
-        raise TypeError(f"{name} must have a floating dtype (the output takes its dtype), got {tensor.dtype}")
-    if tensor.is_complex() or tensor.dtype == torch.bool:
-        raise TypeError(f"{name} must have a real dtype, got {tensor.dtype}")
+    real = not (tensor.is_complex() or tensor.dtype == torch.bool)
+    check_dtype(name, tensor.dtype, floating=tensor.is_floating_point(), real=real)
 
 
 class ADBASFOR(nn.Module):
@@ -121,7 +119,7 @@ class ADBASFOR(nn.Module):
             "thinning": thinning,
         }
         for name in INPUTS:
-            _check_tensor(name, tensors[name], floating=name == "params")
+            _check_tensor(name, tensors[name])
         # Differentiable casts, so that autograd returns each gradient in the dtype and device of its input.
         cpu = [tensors[name].to(device="cpu", dtype=torch.float64) for name in INPUTS]
         ndays = check_inputs({name: x.detach().numpy() for name, x in zip(INPUTS, cpu, strict=True)}, ndays)

@@ -9,6 +9,7 @@ import pytest
 import torch
 
 import adbasfor
+import adbasfor.jax
 from adbasfor import Event, Output, Param, Weather
 from adbasfor.torch import ADBASFOR
 
@@ -22,7 +23,11 @@ def run_torch(arrays, ndays=None):
     return ADBASFOR("coniferous")(**tensors, ndays=ndays).numpy()
 
 
-FRONT_ENDS = {"numpy": run_numpy, "torch": run_torch}
+def run_jax(arrays, ndays=None):
+    return np.asarray(adbasfor.jax.run(**arrays, variant="coniferous", ndays=ndays))
+
+
+FRONT_ENDS = {"numpy": run_numpy, "torch": run_torch, "jax": run_jax}
 
 
 @pytest.fixture(params=FRONT_ENDS)

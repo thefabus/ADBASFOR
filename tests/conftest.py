@@ -1,3 +1,4 @@
+import os
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -15,6 +16,10 @@ BASFOR = Path(__file__).parent.parent / "basfor"
 SITE_OF_VARIANT: dict[Variant, str] = {"coniferous": "CONIFEROUS-1", "deciduous": "DECIDUOUS-1"}
 
 SHORT_DAYS = 400  # long enough to cross a year boundary, short enough to run in milliseconds
+
+# JAX makes every array float32 unless x64 is enabled; the tests compare with float64 results. Read
+# when jax is first imported, which no test module does before this.
+os.environ["JAX_ENABLE_X64"] = "true"
 
 
 @cache

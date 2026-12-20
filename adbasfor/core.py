@@ -115,20 +115,27 @@ def check_inputs(arrays: Mapping[str, np.ndarray], ndays: int | None) -> int:
     return ndays
 
 
-def _check_type(name: str, array, floating: bool) -> None:
+def check_dtype(name: str, dtype, *, floating: bool, real: bool) -> None:
+    """TypeError unless the input `name` has a real dtype, and a floating one if it is params, whose
+    dtype the output takes. Each front end says whether its `dtype` is floating and real."""
+    if name == "params" and not floating:
+        raise TypeError(f"params must have a floating dtype (the output takes its dtype), got {dtype}")
+    if not real:
+        raise TypeError(f"{name} must have a real dtype, got {dtype}")
+
+
+def _check_type(name: str, array) -> None:
     if not isinstance(array, np.ndarray):
         raise TypeError(f"{name} must be a numpy.ndarray, got {type(array).__name__}")
-    if floating and not np.issubdtype(array.dtype, np.floating):
-        raise TypeError(f"{name} must have a floating dtype (the output takes its dtype), got {array.dtype}")
-    if not (np.issubdtype(array.dtype, np.floating) or np.issubdtype(array.dtype, np.integer)):
-        raise TypeError(f"{name} must have a real dtype, got {array.dtype}")
+    floating = np.issubdtype(array.dtype, np.floating)
+    check_dtype(name, array.dtype, floating=floating, real=floating or np.issubdtype(array.dtype, np.integer))
 
 
 def _checked(inputs: tuple[np.ndarray, ...], ndays: int | None) -> tuple[list[np.ndarray], int]:
     """The inputs, in the order of INPUTS, after all checks, and the days to run."""
     arrays = dict(zip(INPUTS, inputs, strict=True))
     for name in INPUTS:
-        _check_type(name, arrays[name], floating=name == "params")
+        _check_type(name, arrays[name])
     ndays = check_inputs(arrays, ndays)
     return [arrays[name] for name in INPUTS], ndays
 
@@ -189,7 +196,7 @@ def vjp(
     """
     variant = check_variant(variant)
     arrays, ndays = _checked((params, weather, fertilisation, n_deposition, pruning, thinning), ndays)
-    _check_type("grad_output", grad_output, floating=False)
+    _check_type("grad_output", grad_output)
     if grad_output.shape != (ndays, NOUT):
         raise ValueError(
             f"grad_output must have shape ({ndays}, {NOUT}), the shape of the output, got {grad_output.shape}"

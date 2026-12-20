@@ -105,7 +105,7 @@ FROM python-$TEST_PYTHON AS wheel-test
 COPY --from=uv /uv /usr/local/bin/
 COPY --from=wheel / /dist
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --system --torch-backend cpu "$(echo /dist/*.whl)[torch]" pytest polars
+    uv pip install --system --torch-backend cpu "$(echo /dist/*.whl)[torch,jax]" pytest polars
 WORKDIR /app
 COPY pyproject.toml ./
 COPY basfor basfor
@@ -114,7 +114,8 @@ COPY tests tests
 RUN pytest -p no:cacheprovider
 
 
-# Plain pip, with the torch extra from the CPU index (a later version on PyPI would also do, but is larger).
+# Plain pip: the torch extra from the CPU index (a later version on PyPI would also do, but is larger),
+# then the jax extra.
 FROM python-$TEST_PYTHON AS wheel-smoke
 COPY --from=wheel / /dist
 RUN pip install --no-cache-dir --root-user-action ignore \
@@ -139,4 +140,22 @@ output[:, Output.GPP_gCm2d].mean().backward()
 assert torch.isfinite(output).all() and torch.isfinite(params.grad).all()
 assert params.grad[Param.LUEMAX] > 0, "more light use efficiency must raise GPP"
 print(f"mean GPP {output[:, Output.GPP_gCm2d].mean():.3f} g/m2/d, d/dLUEMAX {params.grad[Param.LUEMAX]:.1f}")
+EOF
+# The jax extra on its own, as a second install; JAX computes in float32 unless told otherwise.
+RUN pip install --no-cache-dir --root-user-action ignore "$(echo /dist/*.whl)[jax]"
+RUN <<EOF python
+from pathlib import Path
+
+import jax
+from adbasfor import Output, Param
+from adbasfor.jax import run
+from adbasfor.sites import load_site
+
+jax.config.update("jax_enable_x64", True)
+site = load_site("CONIFEROUS-1", Path("basfor"))
+drivers = {**site.drivers, "weather": site.drivers["weather"][:400]}
+mean_gpp = jax.jit(lambda params: run(params, variant=site.variant, **drivers)[:, Output.GPP_gCm2d].mean())
+gradient = jax.grad(mean_gpp)(site.params)
+assert gradient[Param.LUEMAX] > 0, "more light use efficiency must raise GPP"
+print(f"JAX: mean GPP {mean_gpp(site.params):.3f} g/m2/d, d/dLUEMAX {gradient[Param.LUEMAX]:.1f}")
 EOF
