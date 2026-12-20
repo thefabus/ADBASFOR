@@ -13,14 +13,31 @@ from pathlib import Path
 from adbasfor import ADBASFOR, Output, Param
 from adbasfor.sites import load_site
 
-site = load_site("DECIDUOUS-1", Path("basfor"))  # one of adbasfor.sites.SITES, from a BASFOR checkout
+site = load_site("CONIFEROUS-1", Path("basfor"))  # an example site, from a BASFOR checkout
 model = ADBASFOR(site.variant)
+
 params = site.params.clone().requires_grad_()  # the 59 parameters, indexed by Param
-output = model(params, **site.drivers)  # days × 36 outputs, indexed by Output
-output[:, Output.GPP_gCm2d].mean().backward()  # params.grad[Param.LUEMAX]: d(mean GPP)/d(LUEMAX)
+output = model(params, **site.drivers)  # (days, 36), columns indexed by Output
+output[:, Output.GPP_gCm2d].mean().backward()
+params.grad[Param.LUEMAX]  # d mean(GPP) / d LUEMAX
 ```
 
 `model(params, *, weather, fertilisation, n_deposition, pruning, thinning, ndays=None)` takes tensors in their natural shapes: the 59 parameters, weather of shape (days, 7) and four calendars of shape (events, 3) with up to 100 events each (N deposition is interpolated, so its events must span the run); `site.drivers` holds the five drivers of an example site. Any floating dtype works: the model computes in float64, as BASFOR does, returns the dtype of `params`, and each gradient comes back in the shape and dtype of its input, so `params` can come from a network. Wrong shapes and NaN or infinite inputs raise a `ValueError` that names the argument, rather than letting BASFOR turn them into finite, wrong numbers.
+
+Calibrating is then ordinary PyTorch. `examples/calibration.py` holds the original Bayesian calibration problem (53 parameters, data, likelihood and prior); this finds its most probable parameters:
+
+```python
+import torch
+from calibration import Calibration
+
+problem = Calibration("CONIFEROUS-1")
+logits = torch.logit(problem.prior_mode).requires_grad_()  # parameters scaled to their prior range
+optimiser = torch.optim.Adam([logits], lr=0.1)
+for step in range(200):
+    optimiser.zero_grad()
+    (-problem.log_posterior(torch.sigmoid(logits))).backward()  # one model run and its gradient
+    optimiser.step()
+```
 
 `examples/calibration.py` is the original calibration problem in PyTorch, for both sites with calibration data; a test checks it against the R version.
 
