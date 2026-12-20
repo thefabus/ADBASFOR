@@ -32,13 +32,14 @@ docker-wheel-test *pythons="3.11 3.14":
     done
     docker build --target wheel-smoke --build-context wheel=dist .
 
-# Enzyme gradients against finite differences and the original R MCMC calibration (about 20 minutes); see docs/benchmark.md
+# Reproduce docs/benchmark.png and the numbers in docs/benchmark.md (about 20 minutes)
 benchmark: build
-    python examples/benchmark_gradient.py
-    python examples/benchmark_optimise.py 240
-    native/build_reference.sh
-    for seed in 1 2 3; do SEED=$seed Rscript examples/benchmark_mcmc.R; done
-    python examples/benchmark_plot.py
+    examples/benchmark.sh
+
+# The same from the host, in the tested image
+docker-benchmark:
+    docker build --target test -t adbasfor-test .
+    docker run --rm -v "$PWD:/workspace" -w /workspace adbasfor-test examples/benchmark.sh
 
 # Run the Linux x86-64 jobs of the GitHub Actions workflow locally with act (https://github.com/nektos/act), on the host
 ci:

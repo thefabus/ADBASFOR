@@ -54,16 +54,10 @@ Finite differences need a tuned step: the error of a forward difference ranges f
 - One run per deterministic method, one timing per method; they will vary by a few percent. MCMC has 3 seeds. The budget was 240 s for the optimisers; the MCMC chains take 191 s. Curves that end earlier stopped by themselves.
 - Finite differences use a step of 1e-5 on the logits, chosen once; other steps would change the dashed curves a little.
 - Nelder-Mead is a weak baseline in 53 dimensions: it is the textbook gradient-free choice, no more. A better gradient-free method (CMA-ES, say) would do better than it does here.
-- The MCMC answers a different question. It samples the posterior; its best sample is a by-product, and a 10,000-iteration chain is short for 53 parameters. The comparison here is only about how fast each method finds high posterior values. A comparison with gradient-based sampling (HMC, NUTS), which also needs the Enzyme gradient, is the fair one for sampling and is still to do.
+- The MCMC answers a different question. It samples the posterior; its best sample is a by-product, and a 10,000-iteration chain is short for 53 parameters. The comparison here is only about how fast each method finds high posterior values.
+- Every method ran on one core. The 54 runs of a finite-difference gradient are independent, so on 54 cores it would take about one model run of wall time, against about five for the sequential Enzyme gradient; the Enzyme gradient still needs ten times less CPU time.
 - The values -73.9 and -76.4 are different local optima or stalls of the same posterior; no method here is shown to find the global maximum.
 
 ## Rerun
 
-Inside the dev container, `just benchmark` runs everything (about 20 minutes) and writes `docs/benchmark.png`; raw results go to the git-ignored `results/`. From the host, after `docker build --target test -t adbasfor-test .`:
-
-```
-docker run --rm -v "$PWD:/workspace" -w /workspace adbasfor-test bash -c \
-  'python examples/benchmark_gradient.py && python examples/benchmark_optimise.py 240 \
-   && native/build_reference.sh && for s in 1 2 3; do SEED=$s Rscript examples/benchmark_mcmc.R; done \
-   && python examples/benchmark_plot.py'
-```
+`just docker-benchmark` builds the tested image and runs everything in it (about 20 minutes), from the host; inside the dev container, `just benchmark` does the same. Both run `examples/benchmark.sh`, which writes `docs/benchmark.png` and keeps the raw results in the git-ignored `results/`. Timings depend on the machine; the shapes of the curves should not.

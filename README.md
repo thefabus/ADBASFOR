@@ -2,9 +2,7 @@
 
 # ADBASFOR
 
-The Fortran forest model BASFOR, differentiated with [Enzyme](https://github.com/EnzymeAD/Enzyme) and wrapped as a PyTorch operation. Both variants of the model are differentiated: coniferous and deciduous (with phenology). BASFOR selects the variant at compile time, so each is its own library with the same interface.
-
-This is a fork of [BASFOR 1.0](https://github.com/MarcelVanOijen/BASFOR) by Marcel van Oijen and David Cameron (Centre for Ecology & Hydrology, Edinburgh).
+**AD** (automatically differentiated) **BASFOR** (the BASic FORest model). BASFOR is a process-based model of the carbon, nitrogen and water cycles of a forest stand, written in Fortran by Marcel van Oijen and David Cameron ([BASFOR 1.0](https://github.com/MarcelVanOijen/BASFOR), Centre for Ecology & Hydrology, Edinburgh). ADBASFOR compiles the original Fortran with [Enzyme](https://github.com/EnzymeAD/Enzyme), which adds its exact derivative, and wraps both as one PyTorch operation. The model code is unchanged apart from two small edits, and its output matches the original to a relative 1e-8 on x86-64.
 
 ## Usage
 
@@ -22,9 +20,9 @@ output[:, Output.GPP_gCm2d].mean().backward()
 params.grad[Param.LUEMAX]  # d mean(GPP) / d LUEMAX
 ```
 
-`model(params, *, weather, fertilisation, n_deposition, pruning, thinning, ndays=None)` takes tensors in their natural shapes: the 59 parameters, weather of shape (days, 7) and four calendars of shape (events, 3) with up to 100 events each (N deposition is interpolated, so its events must span the run); `site.drivers` holds the five drivers of an example site. Any floating dtype works: the model computes in float64, as BASFOR does, returns the dtype of `params`, and each gradient comes back in the shape and dtype of its input, so `params` can come from a network. Wrong shapes and NaN or infinite inputs raise a `ValueError` that names the argument, rather than letting BASFOR turn them into finite, wrong numbers.
+`model(params, *, weather, fertilisation, n_deposition, pruning, thinning, ndays=None)` takes the 59 parameters, daily weather of shape (days, 7) and four event calendars of shape (events, 3); `site.drivers` holds those of an example site. Both variants of BASFOR are built, coniferous and deciduous. Gradients flow to every tensor input in any floating dtype, so the parameters can also come from a neural network, and invalid inputs raise a `ValueError` that names the argument.
 
-Calibrating is then ordinary PyTorch. `examples/calibration.py` holds the original Bayesian calibration problem (53 parameters, data, likelihood and prior); this finds its most probable parameters:
+With gradients, calibration is ordinary PyTorch. `examples/calibration.py` holds the original Bayesian calibration problem (53 parameters, data, likelihood and prior); run from `examples/`, this finds its most probable parameters:
 
 ```python
 import torch
@@ -39,34 +37,33 @@ for step in range(200):
     optimiser.step()
 ```
 
-`examples/calibration.py` is the original calibration problem in PyTorch, for both sites with calibration data; a test checks it against the R version. [docs/benchmark.md](docs/benchmark.md) benchmarks the Enzyme gradient on that problem: one gradient of all 53 parameters costs about 5 model runs (0.095 s) against 54 for forward finite differences (0.97 s), and Adam with Enzyme gradients reaches a log posterior of -80 in 3 s, against 31 s with finite differences and -84 after about 3 minutes for the best sample of the original 10,000-iteration MCMC (which samples rather than maximises; the benchmark spells out the caveats).
+## What the gradient buys
+
+![Best log posterior against wall time for optimisers with Enzyme gradients, with finite differences, without gradients, and the original MCMC](docs/benchmark.png)
+
+The original calibration problem, solved by optimisers with Enzyme gradients, with finite differences and without gradients, and by the original MCMC. An Enzyme gradient is exact and costs a few model runs for all 53 parameters, where finite differences need one run per parameter. Details in [docs/benchmark.md](docs/benchmark.md); `just docker-benchmark` reproduces the figure.
 
 ## How it works
 
-CMake compiles the Fortran with flang to LLVM IR, links it with a small C++ entry point (`native/adbasfor.cpp`) that calls `__enzyme_autodiff`, and runs Enzyme on the merged module. The result is one shared library per variant holding the model and its reverse-mode derivative. Python loads it with cffi and registers it as a `torch.library.custom_op`, whose backward calls the derivative. One gradient of the log posterior costs about five model runs (0.095 s against 0.018 s on an M2 Max, see [docs/benchmark.md](docs/benchmark.md)), where finite differences need 54.
-## Layout
+CMake compiles the Fortran with flang to LLVM IR, links it with a small C++ entry point (`native/adbasfor.cpp`) that calls `__enzyme_autodiff`, and runs Enzyme on the merged module. The result is one shared library per variant holding the model and its reverse-mode derivative. Python loads it with cffi and registers it as a `torch.library.custom_op`, whose backward calls the derivative.
 
 | Path | Content |
 |---|---|
-| `basfor/` | The original BASFOR 1.0 with two small edits to the Fortran code |
+| `basfor/` | The original BASFOR 1.0, with two small edits to the Fortran code (`git diff 15f9752 HEAD:basfor`) |
 | `CMakeLists.txt` | The build: Fortran → LLVM IR → Enzyme → one shared library per variant |
 | `native/` | C wrapper, state reset, Enzyme entry point and the reference build for the tests |
-| `adbasfor/` | Python package, including the settings of the four example sites |
-| `examples/` | The calibration problem in PyTorch |
-
-To see every change to the original: `git diff 15f9752 HEAD:basfor`
+| `adbasfor/` | The Python package, with the settings of the four example sites |
+| `examples/` | The calibration problem in PyTorch and the benchmark |
 
 ## Build and test
 
 You need Docker; nothing else has to be installed. The build runs on Debian 12 with LLVM and flang 23 and Enzyme 0.0.320.
 
-- `docker build --target test .` builds the wheel and runs all tests against it.
-- `docker build --target wheel --output dist .` does the same and exports the tested wheel to `dist/`, tagged `manylinux_2_31`: its libraries need only libc and libm. `just docker-wheel-test` then installs it into clean Python 3.11 and 3.14 images and runs the tests there, plus a short run after a plain `pip install`.
-- CI (`.github/workflows/ci.yml`) runs ruff and builds and tests a wheel for Linux x86-64 and arm64 (both in Docker) and for macOS arm64 (natively, with Homebrew's flang and Enzyme). `just ci` runs the Linux x86-64 jobs locally with [act](https://github.com/nektos/act).
+- `docker build --target test .` builds the wheel and runs all tests against it. They compare the output with the original R and gfortran BASFOR on four sites and both variants (to 1e-8; to 1e-3 for the deciduous sites on arm64, where flang and gfortran round differently and the phenology amplifies it), the gradients with finite differences for every parameter and output, and check the Python interface.
+- `docker build --target wheel --output dist .` also exports the tested wheel to `dist/`, tagged `manylinux_2_31`: its libraries need only libc and libm.
+- CI builds and tests wheels for Linux x86-64 and arm64 and for macOS arm64.
 
 To work on the code, open the VSCode Dev Container and run `just build` or `just test`.
-
-The tests compare the output with the original R and gfortran version of BASFOR on all four example sites, to a relative 1e-8 (1e-3 for the deciduous sites on arm64, where flang and gfortran round differently and the phenology amplifies it), and the gradients with finite differences for every parameter and output, for both variants. Further tests check the Python interface (shapes, dtypes, error messages, a network in front of the model) and the parameter and output names against BASFOR's own files.
 
 ## Licence
 
