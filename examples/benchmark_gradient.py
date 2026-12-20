@@ -62,20 +62,28 @@ def median_seconds(f: Callable[[], object], repeats: int) -> float:
     return statistics.median(times)
 
 
+def scaled_log_posterior(problem: Calibration, scaled: torch.Tensor) -> torch.Tensor:
+    """The log posterior with the calibrated parameters scaled to [0, 1] within their bounds."""
+    low, high = problem.bounds
+    positions = torch.tensor(problem.calibrated)
+    return problem.log_posterior(problem.prior_mode.index_put((positions,), low + scaled * (high - low)))
+
+
 def enzyme_gradient(problem: Calibration, x: torch.Tensor) -> torch.Tensor:
     x = x.clone().requires_grad_()
-    problem.log_posterior(x).backward()
+    scaled_log_posterior(problem, x).backward()
     return x.grad
 
 
 def main() -> None:
     repeats = int(sys.argv[1]) if len(sys.argv) > 1 else 5
     problem = Calibration()
-    x = problem.prior_mode.clone()
+    low, high = problem.bounds
+    x = (problem.prior_mode[problem.calibrated] - low) / (high - low)
 
     def value(point: torch.Tensor) -> float:
         with torch.no_grad():
-            return problem.log_posterior(point).item()
+            return scaled_log_posterior(problem, point).item()
 
     reference = enzyme_gradient(problem, x)
     rows = {

@@ -1,6 +1,7 @@
 """Maximise the log posterior of the original calibration with five optimisers, against wall time.
 
-All start at the prior mode and work on the logits of the scaled parameters. Each method has the same
+All start at the prior mode and work on the unconstrained parameters of `BASFOR` with the prior's
+bounds: the logits of the calibrated parameters scaled to their bounds. Each method has the same
 wall-time budget; a method that finishes earlier (Adam has a fixed number of steps) simply ends.
 The trace of every method, best log posterior so far against seconds, goes to results/optimise.json.
 
@@ -24,9 +25,11 @@ from benchmark_gradient import fd_gradient
 from calibration import Calibration
 from scipy.optimize import minimize
 
+from adbasfor.torch import BASFOR
+
 RESULTS = Path(__file__).parent.parent / "results"
 ADAM_STEPS = 400
-FD_STEP = 1e-5  # on the logits
+FD_STEP = 1e-5  # on the unconstrained parameters
 
 
 class OutOfTime(Exception):
@@ -55,73 +58,88 @@ class Trace:
         return {"seconds": self.seconds, "best": self.best}
 
 
-def loss_and_gradient(problem: Calibration, trace: Trace) -> Callable:
-    """-log posterior and its Enzyme gradient with respect to the logits."""
+def start_model(problem: Calibration) -> BASFOR:
+    """BASFOR at the prior mode, the calibrated parameters bounded by their prior range."""
+    return BASFOR(problem.variant, problem.prior_mode, trainable=problem.calibrated, bounds=problem.bounds)
 
-    def evaluate(logits: torch.Tensor):
-        logits = logits.detach().clone().requires_grad_()
-        value = problem.log_posterior(torch.sigmoid(logits))
+
+def unconstrained(model: BASFOR) -> torch.nn.Parameter:
+    """What the optimisers work on: the logits of the calibrated parameters scaled to their bounds."""
+    return model.parametrizations.trainable.original
+
+
+def enzyme_objective(problem: Calibration, model: BASFOR, trace: Trace) -> Callable:
+    """Sets the Enzyme gradient of -log posterior with respect to the unconstrained parameters at
+    the model's current ones, and returns -log posterior."""
+
+    def evaluate() -> torch.Tensor:
+        value = problem.log_posterior(model.params)
         (-value).backward()
         trace.record(value.item())
-        return -value.detach(), logits.grad
+        return -value.detach()
 
     return evaluate
 
 
-def loss_and_fd_gradient(problem: Calibration, trace: Trace) -> Callable:
-    """-log posterior and its forward finite-difference gradient with respect to the logits."""
+def fd_objective(problem: Calibration, model: BASFOR, trace: Trace) -> Callable:
+    """The same with a forward finite-difference gradient."""
+    x = unconstrained(model)
 
-    def loss(logits: torch.Tensor) -> float:
+    def loss(point: torch.Tensor) -> float:
         with torch.no_grad():
-            return -problem.log_posterior(torch.sigmoid(logits)).item()
+            x.copy_(point)
+            return -problem.log_posterior(model.params).item()
 
-    def evaluate(logits: torch.Tensor):
-        logits = logits.detach()
+    def evaluate() -> torch.Tensor:
+        point = x.detach().clone()
         # A step into saturation (a parameter exactly at its bound) gives a non-finite value; the
         # gradient is then non-finite too and the optimiser has to cope, as it would in practice.
-        base = loss(logits)
-        gradient = fd_gradient(loss, logits, FD_STEP, base=base)
+        base = loss(point)
+        gradient = fd_gradient(loss, point, FD_STEP, base=base)
+        with torch.no_grad():
+            x.copy_(point)  # back from the last finite-difference step
+        x.grad = gradient
         trace.record(-base)
-        return torch.tensor(base), gradient
+        return torch.tensor(base)
 
     return evaluate
 
 
-def run_adam(problem: Calibration, evaluate: Callable) -> None:
-    logits = torch.logit(problem.prior_mode).requires_grad_()
-    optimiser = torch.optim.Adam([logits], lr=0.1)
+def run_adam(model: BASFOR, evaluate: Callable) -> None:
+    optimiser = torch.optim.Adam(model.parameters(), lr=0.1)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimiser, ADAM_STEPS)
     for _ in range(ADAM_STEPS):
         optimiser.zero_grad()
-        logits.grad = evaluate(logits)[1]
+        evaluate()
         optimiser.step()
         schedule.step()
 
 
-def run_lbfgs(problem: Calibration, evaluate: Callable) -> None:
+def run_lbfgs(model: BASFOR, evaluate: Callable) -> None:
     """L-BFGS with strong-Wolfe line search. Restarting it when it stalls did not help (tried)."""
-    logits = torch.logit(problem.prior_mode).requires_grad_()
     optimiser = torch.optim.LBFGS(
-        [logits], lr=1.0, max_iter=10_000, max_eval=10_000_000, history_size=20,
+        model.parameters(), lr=1.0, max_iter=10_000, max_eval=10_000_000, history_size=20,
         tolerance_grad=0.0, tolerance_change=0.0, line_search_fn="strong_wolfe",
     )  # fmt: skip
 
     def closure():
         optimiser.zero_grad()
-        loss, logits.grad = evaluate(logits)
-        return loss
+        return evaluate()
 
     optimiser.step(closure)  # runs until it stalls or the trace stops it
 
 
-def run_nelder_mead(problem: Calibration, trace: Trace) -> None:
-    def loss(logits: np.ndarray) -> float:
+def run_nelder_mead(problem: Calibration, model: BASFOR, trace: Trace) -> None:
+    x = unconstrained(model)
+
+    def loss(point: np.ndarray) -> float:
         with torch.no_grad():
-            value = problem.log_posterior(torch.sigmoid(torch.from_numpy(logits))).item()
+            x.copy_(torch.from_numpy(point))
+            value = problem.log_posterior(model.params).item()
         trace.record(value)
         return -value if math.isfinite(value) else 1e10
 
-    start = torch.logit(problem.prior_mode).numpy()
+    start = x.detach().numpy().copy()
     minimize(
         loss, start, method="Nelder-Mead", options={"maxfev": 10**9, "maxiter": 10**9, "xatol": 0, "fatol": 0}
     )
@@ -129,12 +147,13 @@ def run_nelder_mead(problem: Calibration, trace: Trace) -> None:
 
 def run_method(problem: Calibration, method: str, budget: float) -> dict:
     trace = Trace(budget)
+    model = start_model(problem)
     runners = {
-        "adam-enzyme": lambda: run_adam(problem, loss_and_gradient(problem, trace)),
-        "lbfgs-enzyme": lambda: run_lbfgs(problem, loss_and_gradient(problem, trace)),
-        "adam-fd": lambda: run_adam(problem, loss_and_fd_gradient(problem, trace)),
-        "lbfgs-fd": lambda: run_lbfgs(problem, loss_and_fd_gradient(problem, trace)),
-        "nelder-mead": lambda: run_nelder_mead(problem, trace),
+        "adam-enzyme": lambda: run_adam(model, enzyme_objective(problem, model, trace)),
+        "lbfgs-enzyme": lambda: run_lbfgs(model, enzyme_objective(problem, model, trace)),
+        "adam-fd": lambda: run_adam(model, fd_objective(problem, model, trace)),
+        "lbfgs-fd": lambda: run_lbfgs(model, fd_objective(problem, model, trace)),
+        "nelder-mead": lambda: run_nelder_mead(problem, model, trace),
     }
     try:
         runners[method]()

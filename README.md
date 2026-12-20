@@ -24,14 +24,12 @@ from pathlib import Path
 import torch
 from adbasfor import Output, Param
 from adbasfor.sites import load_site
-from adbasfor.torch import ADBASFOR
+from adbasfor.torch import run
 
 site = load_site("CONIFEROUS-1", Path("basfor"))  # an example site, from a BASFOR checkout
-model = ADBASFOR(site.variant)
-
 params = torch.from_numpy(site.params).requires_grad_()  # the 59 parameters, indexed by Param
 drivers = {name: torch.from_numpy(x) for name, x in site.drivers.items()}
-output = model(params, **drivers)  # (days, 36), columns indexed by Output
+output = run(params, variant=site.variant, **drivers)  # (days, 36), columns indexed by Output
 output[:, Output.GPP_gCm2d].mean().backward()
 params.grad[Param.LUEMAX]  # d mean(GPP) / d LUEMAX
 ```
@@ -52,22 +50,25 @@ def mean_gpp(params):
 jax.grad(mean_gpp)(site.params)[Param.LUEMAX]  # d mean(GPP) / d LUEMAX
 ```
 
-`model(params, *, weather, fertilisation, n_deposition, pruning, thinning, ndays=None)` takes the 59 parameters, daily weather of shape (days, 7) and four event calendars of shape (events, 3); `site.drivers` holds those of an example site as NumPy arrays. Both variants of BASFOR are built, coniferous and deciduous. Gradients flow to every tensor input in any floating dtype, so the parameters can also come from a neural network, and invalid inputs raise a `ValueError` that names the argument. Without a framework, `adbasfor.run` and `adbasfor.vjp` (the vector-Jacobian product) do the same on NumPy arrays, for SciPy's optimisers, for example.
+`run(params, *, variant, weather, fertilisation, n_deposition, pruning, thinning, ndays=None)` takes the 59 parameters, daily weather of shape (days, 7) and four event calendars of shape (events, 3); `site.drivers` holds those of an example site as NumPy arrays. Both variants of BASFOR are built, coniferous and deciduous. Gradients flow to every tensor input in any floating dtype, so the parameters can also come from a neural network, and invalid inputs raise a `ValueError` that names the argument. Without a framework, `adbasfor.run` and `adbasfor.vjp` (the vector-Jacobian product) do the same on NumPy arrays, for SciPy's optimisers, for example.
 
 All three take a batch of parameter sets too, `params` of shape (batch, 59), and return (batch, days, 36); the sets share the drivers, and the model runs them one after the other, also under `jax.vmap`. Runs are serial within a process, since BASFOR keeps its state in Fortran module variables; for parallel runs use separate processes (for example `concurrent.futures.ProcessPoolExecutor`), each of which loads its own copy of the model.
 
-With gradients, calibration is ordinary PyTorch. `examples/calibration.py` holds the original Bayesian calibration problem (53 parameters, data, likelihood and prior); run from `examples/`, this finds its most probable parameters:
+With gradients, calibration is ordinary PyTorch. `adbasfor.torch.BASFOR` is a module that holds the parameters, the `trainable` ones as an `nn.Parameter`; bounded parameters are optimised on an unconstrained scale through `torch.nn.utils.parametrize`, while `model.params` reads all 59 in real units. `examples/calibration.py` holds the original Bayesian calibration problem (53 parameters with bounded priors, data and likelihood); run from `examples/`, this finds its most probable parameters:
 
 ```python
 import torch
 from calibration import Calibration
+from adbasfor.torch import BASFOR
 
 problem = Calibration("CONIFEROUS-1")
-logits = torch.logit(problem.prior_mode).requires_grad_()  # parameters scaled to their prior range
-optimiser = torch.optim.Adam([logits], lr=0.1)
+model = BASFOR(problem.variant, problem.prior_mode, trainable=problem.calibrated, bounds=problem.bounds)
+optimiser = torch.optim.Adam(model.parameters(), lr=0.1)
 for step in range(200):
     optimiser.zero_grad()
-    (-problem.log_posterior(torch.sigmoid(logits))).backward()  # one model run and its gradient
+    output = model(**problem.drivers)
+    loss = -(problem.log_likelihood(output) + problem.log_prior(model.params))
+    loss.backward()  # one model run and its gradient
     optimiser.step()
 ```
 

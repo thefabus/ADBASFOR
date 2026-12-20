@@ -1,7 +1,8 @@
-"""Shapes, dtypes, layouts and devices of the PyTorch module, and its use behind a network."""
+"""Shapes, dtypes, layouts and devices of the PyTorch function `run`, and its use behind a network."""
 
 import math
 import re
+from functools import partial
 
 import numpy as np
 import pytest
@@ -11,7 +12,7 @@ from adbasfor import Output, Param
 
 torch = pytest.importorskip("torch")
 nn = torch.nn
-from adbasfor.torch import ADBASFOR  # noqa: E402
+from adbasfor.torch import run  # noqa: E402
 
 
 @pytest.fixture
@@ -21,8 +22,9 @@ def inputs(arrays) -> dict[str, torch.Tensor]:
 
 
 @pytest.fixture(scope="session")
-def model() -> ADBASFOR:
-    return ADBASFOR("coniferous")
+def model():
+    """`run` for the coniferous variant."""
+    return partial(run, variant="coniferous")
 
 
 def gradients(model, inputs, ndays=None):
@@ -130,21 +132,17 @@ def test_cuda_tensors_are_run_on_the_cpu(model, inputs):
     assert params.grad.device == params.device
 
 
-def test_variant_is_shown():
-    assert repr(ADBASFOR("deciduous")) == "ADBASFOR(variant='deciduous')"
-
-
-def test_unknown_variant_is_rejected():
+def test_unknown_variant_is_rejected(inputs):
     with pytest.raises(ValueError, match="variant"):
-        ADBASFOR("evergreen")
+        run(**inputs, variant="evergreen")
 
 
-def test_module_matches_the_numpy_interface(site):
-    """The module returns the output and gradients of `adbasfor.run` and `adbasfor.vjp`, unchanged."""
+def test_run_matches_the_numpy_interface(site):
+    """`run` returns the output and gradients of `adbasfor.run` and `adbasfor.vjp`, unchanged."""
     weights = np.zeros((site.ndays, len(Output)))
     weights[-3650:, Output.GPP_gCm2d] = 1 / 3650
     inputs = {name: torch.tensor(x, requires_grad=True) for name, x in site.inputs.items()}
-    output = ADBASFOR(site.variant)(**inputs)
+    output = run(**inputs, variant=site.variant)
     (output * torch.from_numpy(weights)).sum().backward()
     np.testing.assert_array_equal(output.detach().numpy(), site.run())
     expected = site.gradient(weights)
@@ -175,15 +173,15 @@ def test_a_batch_of_parameter_sets(model, inputs, param_sets):
     inputs.pop("params")
     weights = torch.from_numpy(np.random.default_rng(0).normal(size=(len(param_sets), 100, len(Output))))
 
-    def run(params, weights):
+    def one(params, weights):
         params = params.clone().requires_grad_()
         weather = inputs["weather"].clone().requires_grad_()
         output = model(params, **{**inputs, "weather": weather}, ndays=100)
         (output * weights).sum().backward()
         return output.detach(), params.grad, weather.grad
 
-    output, params_grad, weather_grad = run(torch.from_numpy(param_sets), weights)
-    singles = [run(*pair) for pair in zip(torch.from_numpy(param_sets), weights, strict=True)]
+    output, params_grad, weather_grad = one(torch.from_numpy(param_sets), weights)
+    singles = [one(*pair) for pair in zip(torch.from_numpy(param_sets), weights, strict=True)]
     assert output.shape == (3, 100, len(Output))
     torch.testing.assert_close(output, torch.stack([single[0] for single in singles]), rtol=0, atol=0)
     torch.testing.assert_close(params_grad, torch.stack([single[1] for single in singles]), rtol=0, atol=0)

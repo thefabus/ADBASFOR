@@ -45,15 +45,19 @@ def check_finite(name: str, array: np.ndarray) -> None:
     raise ValueError(f"{name} contains {array[position].item()} at index {position}{detail}")
 
 
+def check_params_shape(shape: tuple[int, ...]) -> None:
+    """ValueError unless params has shape (NPARAMS,) or (batch, NPARAMS)."""
+    if len(shape) not in (1, 2) or shape[-1] != NPARAMS:
+        raise ValueError(
+            f"params must have shape ({NPARAMS},) or (batch, {NPARAMS}), one value per adbasfor.Param, "
+            f"got {shape}"
+        )
+
+
 def check_shapes(shapes: Mapping[str, tuple[int, ...]]) -> None:
     """ValueError naming the first input, of params and the drivers, whose shape BASFOR cannot take.
     Params may have a batch dimension, the drivers not."""
-    params = shapes["params"]
-    if len(params) not in (1, 2) or params[-1] != NPARAMS:
-        raise ValueError(
-            f"params must have shape ({NPARAMS},) or (batch, {NPARAMS}), one value per adbasfor.Param, "
-            f"got {params}"
-        )
+    check_params_shape(shapes["params"])
     for name in DRIVERS:
         if len(shapes[name]) == 3:
             raise ValueError(

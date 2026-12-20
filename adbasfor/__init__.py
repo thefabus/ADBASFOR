@@ -1,8 +1,8 @@
 """The Fortran forest model BASFOR and its exact gradient by Enzyme.
 
 `run` and `vjp` work on NumPy arrays and need no framework. With the `torch` extra,
-`adbasfor.torch.ADBASFOR` makes BASFOR a differentiable PyTorch module; with the `jax` extra,
-`adbasfor.jax.run` a differentiable JAX function.
+`adbasfor.torch.run` is a differentiable PyTorch function and `adbasfor.torch.BASFOR` a module that
+holds trainable parameters; with the `jax` extra, `adbasfor.jax.run` is a differentiable JAX function.
 """
 
 from .core import run, vjp

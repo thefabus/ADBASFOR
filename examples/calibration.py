@@ -1,7 +1,7 @@
 """The calibration problem of the original BASFOR, in PyTorch.
 
-`Calibration(site).log_posterior` uses the same data, likelihood and prior as the original MCMC
-calibration in basfor/BC/BC_BASFOR_MCMC_init_general.R for one site. The data and the prior are
+`Calibration(site)` has the same data, likelihood and prior as the original MCMC calibration in
+basfor/BC/BC_BASFOR_MCMC_init_general.R for one site. The data and the prior are
 read from basfor/data/data_*_<site>.txt and basfor/parameters/parameters_BC_<site>.txt, which
 exist for CONIFEROUS-1 and DECIDUOUS-1.
 """
@@ -17,7 +17,7 @@ import torch
 
 from adbasfor import Output, Param, Weather
 from adbasfor.sites import Site, load_site
-from adbasfor.torch import ADBASFOR
+from adbasfor.torch import run
 
 ROOT = Path(__file__).parent.parent
 BASFOR = ROOT / "basfor"
@@ -133,7 +133,16 @@ def load_observations(site: Site) -> list[Observations]:
 
 
 class Calibration:
-    """Log posterior of the calibrated parameters, scaled to [0, 1] within their prior range."""
+    """The original Bayesian calibration of one site. Parameters are in real units, all 59 in the
+    order of `Param`: the `calibrated` ones have a beta prior between their `bounds` (lower, upper),
+    the others are fixed at the site's values.
+
+    - `prior_mode`: the 59 parameters with the calibrated ones at their prior mode, where the
+      original calibration starts.
+    - `variant` and `drivers`: the site's model variant and its drivers as tensors, `run`'s inputs.
+    - `log_likelihood(output)`, `log_prior(params)`, and `log_posterior(params)`, their sum for
+      the output of `params`.
+    """
 
     def __init__(self, site: str = "CONIFEROUS-1"):
         self.site = load_site(site, BASFOR)
@@ -141,29 +150,33 @@ class Calibration:
             BASFOR / f"parameters/parameters_BC_{self.site.name}.txt",
             names=["name", "low", "mode", "high", "site"],
         )
-        self.names = prior["name"].to_list()
-        self.low = torch.tensor(prior["low"].to_numpy())
-        self.range = torch.tensor((prior["high"] - prior["low"]).to_numpy())
-        self.prior_mode = (torch.tensor(prior["mode"].to_numpy()) - self.low) / self.range
-        self.positions = torch.tensor([Param[name] for name in self.names])
+        self.calibrated = [Param[name] for name in prior["name"]]
+        self.bounds = (torch.tensor(prior["low"].to_numpy()), torch.tensor(prior["high"].to_numpy()))
+        mode = torch.tensor(prior["mode"].to_numpy())
+        self._positions = torch.tensor(self.calibrated)
+        self.prior_mode = torch.from_numpy(self.site.params).index_put((self._positions,), mode)
         observations = load_observations(self.site)
         self.observations = {data.output.name: data for data in observations}
         if len(self.observations) != len(observations):
             raise ValueError(f"two data sets of {self.site.name} have the same output")
-        self.model = ADBASFOR(self.site.variant)
-        self.params = torch.from_numpy(self.site.params)
+        self.variant = self.site.variant
         self.drivers = {name: torch.from_numpy(x) for name, x in self.site.drivers.items()}
-        self.beta = torch.distributions.Beta(1 + 4 * self.prior_mode, 5 - 4 * self.prior_mode)
-
-    def run(self, scaled: torch.Tensor) -> torch.Tensor:
-        params = self.params.index_put((self.positions,), self.low + scaled * self.range)
-        return self.model(params, **self.drivers)
+        # The prior of each calibrated parameter is a beta distribution on its value scaled to [0, 1]
+        # within its bounds, with its mode at the scaled prior mode.
+        low, high = self.bounds
+        scaled_mode = (mode - low) / (high - low)
+        self._beta = torch.distributions.Beta(1 + 4 * scaled_mode, 5 - 4 * scaled_mode)
 
     def log_likelihood(self, output: torch.Tensor) -> torch.Tensor:
         return sum(data.log_likelihood(output) for data in self.observations.values())
 
-    def log_prior(self, scaled: torch.Tensor) -> torch.Tensor:
-        return self.beta.log_prob(scaled).sum()
+    def log_prior(self, params: torch.Tensor) -> torch.Tensor:
+        low, high = self.bounds
+        scaled = (params[..., self._positions] - low) / (high - low)
+        # Zero density outside the bounds, as R's dbeta; the clamp keeps log_prob in its support.
+        inside = (scaled >= 0) & (scaled <= 1)
+        return torch.where(inside, self._beta.log_prob(scaled.clamp(0, 1)), -math.inf).sum(dim=-1)
 
-    def log_posterior(self, scaled: torch.Tensor) -> torch.Tensor:
-        return self.log_likelihood(self.run(scaled)) + self.log_prior(scaled)
+    def log_posterior(self, params: torch.Tensor) -> torch.Tensor:
+        output = run(params, variant=self.variant, **self.drivers)
+        return self.log_likelihood(output) + self.log_prior(params)

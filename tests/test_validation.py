@@ -18,10 +18,10 @@ def run_numpy(arrays, ndays=None):
 def run_torch(arrays, ndays=None):
     import torch
 
-    from adbasfor.torch import ADBASFOR
+    import adbasfor.torch
 
     tensors = {name: torch.from_numpy(x) for name, x in arrays.items()}
-    return ADBASFOR("coniferous")(**tensors, ndays=ndays).numpy()
+    return adbasfor.torch.run(**tensors, variant="coniferous", ndays=ndays).numpy()
 
 
 def run_jax(arrays, ndays=None):
