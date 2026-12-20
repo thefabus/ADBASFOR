@@ -105,7 +105,7 @@ FROM python-$TEST_PYTHON AS wheel-test
 COPY --from=uv /uv /usr/local/bin/
 COPY --from=wheel / /dist
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --system --torch-backend cpu /dist/*.whl pytest polars
+    uv pip install --system --torch-backend cpu "$(echo /dist/*.whl)[torch]" pytest polars
 WORKDIR /app
 COPY pyproject.toml ./
 COPY basfor basfor
@@ -114,11 +114,11 @@ COPY tests tests
 RUN pytest -p no:cacheprovider
 
 
-# Plain pip, with torch from the CPU index (a later version on PyPI would also do, but is larger).
+# Plain pip, with the torch extra from the CPU index (a later version on PyPI would also do, but is larger).
 FROM python-$TEST_PYTHON AS wheel-smoke
 COPY --from=wheel / /dist
 RUN pip install --no-cache-dir --root-user-action ignore \
-    --extra-index-url https://download.pytorch.org/whl/cpu /dist/*.whl
+    --extra-index-url https://download.pytorch.org/whl/cpu "$(echo /dist/*.whl)[torch]"
 WORKDIR /app
 COPY basfor/data basfor/data
 COPY basfor/parameters basfor/parameters
@@ -127,8 +127,9 @@ RUN <<EOF python
 from pathlib import Path
 
 import torch
-from adbasfor import ADBASFOR, Output, Param
+from adbasfor import Output, Param
 from adbasfor.sites import load_site
+from adbasfor.torch import ADBASFOR
 
 site = load_site("CONIFEROUS-1", Path("basfor"))
 params = torch.from_numpy(site.params).requires_grad_()

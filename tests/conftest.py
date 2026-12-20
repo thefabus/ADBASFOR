@@ -4,10 +4,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import torch
 
 import adbasfor
-from adbasfor import ADBASFOR, Variant
+from adbasfor import Variant
 from adbasfor.sites import Site, load_site
 
 BASFOR = Path(__file__).parent.parent / "basfor"
@@ -60,14 +59,3 @@ def arrays() -> dict[str, np.ndarray]:
     """Fresh float64 arrays of the first SHORT_DAYS days of CONIFEROUS-1: `adbasfor.run(**arrays, ...)`."""
     inputs = site_run("CONIFEROUS-1").inputs
     return {name: x[:SHORT_DAYS].copy() if name == "weather" else x.copy() for name, x in inputs.items()}
-
-
-@pytest.fixture
-def inputs(arrays) -> dict[str, torch.Tensor]:
-    """The same as tensors: `model(**inputs)`."""
-    return {name: torch.from_numpy(x) for name, x in arrays.items()}
-
-
-@pytest.fixture(scope="session")
-def model() -> ADBASFOR:
-    return ADBASFOR("coniferous")

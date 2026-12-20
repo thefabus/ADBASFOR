@@ -5,7 +5,7 @@ build-backend = "scikit_build_core.build"
 [project]
 name = "adbasfor"
 version = "0.1"
-description = "The Fortran forest model BASFOR as a differentiable PyTorch operation"
+description = "The Fortran forest model BASFOR with its exact gradient, for NumPy and PyTorch"
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "Fabian Kabus" }]
@@ -25,8 +25,11 @@ license-files = ["LICENSE", "basfor/LICENSE"]
 dependencies = [
   "cffi>=1.16",
   "numpy>=1.26",
-  "torch>=2.4",
 ]
+
+# The front ends to autodiff frameworks; without them, adbasfor runs on NumPy arrays only.
+[project.optional-dependencies]
+torch = ["torch>=2.4"]
 
 [project.urls]
 Repository = "https://github.com/thefabus/ADBASFOR"
@@ -34,7 +37,8 @@ Issues = "https://github.com/thefabus/ADBASFOR/issues"
 "Original BASFOR" = "https://github.com/MarcelVanOijen/BASFOR"
 
 [dependency-groups]
-demo = ["matplotlib>=3.9", "polars>=1.0", "scipy>=1.13"]
+# The examples: the calibration problem is written in PyTorch.
+demo = ["matplotlib>=3.9", "polars>=1.0", "scipy>=1.13", "torch>=2.4"]
 dev = [{ include-group = "demo" }, "pytest>=8", "rust-just"]
 
 [tool.scikit-build]

@@ -9,7 +9,19 @@ import torch
 from conftest import SHORT_DAYS
 from torch import nn
 
-from adbasfor import ADBASFOR, Output, Param
+from adbasfor import Output, Param
+from adbasfor.torch import ADBASFOR
+
+
+@pytest.fixture
+def inputs(arrays) -> dict[str, torch.Tensor]:
+    """The arrays of the first days of CONIFEROUS-1 as tensors: `model(**inputs)`."""
+    return {name: torch.from_numpy(x) for name, x in arrays.items()}
+
+
+@pytest.fixture(scope="session")
+def model() -> ADBASFOR:
+    return ADBASFOR("coniferous")
 
 
 def gradients(model, inputs, ndays=None):
@@ -119,6 +131,11 @@ def test_cuda_tensors_are_run_on_the_cpu(model, inputs):
 
 def test_variant_is_shown():
     assert repr(ADBASFOR("deciduous")) == "ADBASFOR(variant='deciduous')"
+
+
+def test_unknown_variant_is_rejected():
+    with pytest.raises(ValueError, match="variant"):
+        ADBASFOR("evergreen")
 
 
 def test_module_matches_the_numpy_interface(site):

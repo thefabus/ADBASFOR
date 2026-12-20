@@ -15,8 +15,9 @@ import polars as pl
 import polars.selectors as cs
 import torch
 
-from adbasfor import ADBASFOR, Output, Param, Weather
+from adbasfor import Output, Param, Weather
 from adbasfor.sites import Site, load_site
+from adbasfor.torch import ADBASFOR
 
 ROOT = Path(__file__).parent.parent
 BASFOR = ROOT / "basfor"

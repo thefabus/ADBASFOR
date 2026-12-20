@@ -2,24 +2,25 @@
 
 # ADBASFOR
 
-**AD** (automatically differentiated) **BASFOR** (the BASic FORest model). BASFOR is a process-based model of the carbon, nitrogen and water cycles of a forest stand, written in Fortran by Marcel van Oijen and David Cameron ([BASFOR 1.0](https://github.com/MarcelVanOijen/BASFOR), Centre for Ecology & Hydrology, Edinburgh). ADBASFOR compiles the original Fortran with [Enzyme](https://github.com/EnzymeAD/Enzyme), which adds its exact derivative, and wraps both as one PyTorch operation. The model code is unchanged apart from two small edits, and its output matches the original to a relative 1e-8 on x86-64.
+**AD** (automatically differentiated) **BASFOR** (the BASic FORest model). BASFOR is a process-based model of the carbon, nitrogen and water cycles of a forest stand, written in Fortran by Marcel van Oijen and David Cameron ([BASFOR 1.0](https://github.com/MarcelVanOijen/BASFOR), Centre for Ecology & Hydrology, Edinburgh). ADBASFOR compiles the original Fortran with [Enzyme](https://github.com/EnzymeAD/Enzyme), which adds its exact derivative, and makes both available on NumPy arrays and as one PyTorch operation. The model code is unchanged apart from two small edits, and its output matches the original to a relative 1e-8 on x86-64.
 
 ## Installation
 
 ```sh
-uv add adbasfor        # in a uv project
-pip install adbasfor   # or with pip
+uv add "adbasfor[torch]"        # in a uv project, with PyTorch
+pip install "adbasfor[torch]"   # or with pip
 ```
 
-Wheels exist for Linux on x86-64 and arm64 and for macOS on Apple silicon (macOS 15 or later), for Python 3.11 and later. On Linux both commands install PyTorch with CUDA support by default; for the much smaller CPU build, add `--extra-index-url https://download.pytorch.org/whl/cpu` to the pip command, or see [uv's PyTorch guide](https://docs.astral.sh/uv/guides/integration/pytorch/). The example sites and `examples/` below come from a clone of this repository.
+Without the `torch` extra, `adbasfor` installs only NumPy and cffi and runs on NumPy arrays. Wheels exist for Linux on x86-64 and arm64 and for macOS on Apple silicon (macOS 15 or later), for Python 3.11 and later. On Linux both commands install PyTorch with CUDA support by default; for the much smaller CPU build, add `--extra-index-url https://download.pytorch.org/whl/cpu` to the pip command, or see [uv's PyTorch guide](https://docs.astral.sh/uv/guides/integration/pytorch/). The example sites and `examples/` below come from a clone of this repository.
 
 ## Usage
 
 ```python
 from pathlib import Path
 import torch
-from adbasfor import ADBASFOR, Output, Param
+from adbasfor import Output, Param
 from adbasfor.sites import load_site
+from adbasfor.torch import ADBASFOR
 
 site = load_site("CONIFEROUS-1", Path("basfor"))  # an example site, from a BASFOR checkout
 model = ADBASFOR(site.variant)
@@ -56,14 +57,14 @@ The original calibration problem, solved by optimisers with Enzyme gradients, wi
 
 ## How it works
 
-CMake compiles the Fortran with flang to LLVM IR, links it with a small C++ entry point (`native/adbasfor.cpp`) that calls `__enzyme_autodiff`, and runs Enzyme on the merged module. The result is one shared library per variant holding the model and its reverse-mode derivative. Python loads it with cffi and registers it as a `torch.library.custom_op`, whose backward calls the derivative.
+CMake compiles the Fortran with flang to LLVM IR, links it with a small C++ entry point (`native/adbasfor.cpp`) that calls `__enzyme_autodiff`, and runs Enzyme on the merged module. The result is one shared library per variant holding the model and its reverse-mode derivative. Python loads it with cffi; `adbasfor.torch` registers it as a `torch.library.custom_op`, whose backward calls the derivative.
 
 | Path | Content |
 |---|---|
 | `basfor/` | The original BASFOR 1.0, with two small edits to the Fortran code (`git diff 15f9752 HEAD:basfor`) |
 | `CMakeLists.txt` | The build: Fortran → LLVM IR → Enzyme → one shared library per variant |
 | `native/` | C wrapper, state reset, Enzyme entry point and the reference build for the tests |
-| `adbasfor/` | The Python package, with the settings of the four example sites |
+| `adbasfor/` | The Python package: the NumPy core, the PyTorch front end and the settings of the four example sites |
 | `examples/` | The calibration problem in PyTorch and the benchmark |
 
 ## Build and test

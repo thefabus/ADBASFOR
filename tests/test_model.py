@@ -10,7 +10,6 @@ import pytest
 from conftest import site_run
 
 import adbasfor
-from adbasfor import ADBASFOR
 from adbasfor.schema import NOUT
 from adbasfor.sites import SETTINGS, SITES
 
@@ -52,8 +51,6 @@ def test_variants_differ():
 
 
 def test_unknown_variant_is_rejected(arrays):
-    with pytest.raises(ValueError, match="variant"):
-        ADBASFOR("evergreen")
     with pytest.raises(ValueError, match="variant"):
         adbasfor.run(**arrays, variant="evergreen")
 

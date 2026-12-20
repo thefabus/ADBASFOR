@@ -9,7 +9,8 @@ import pytest
 import torch
 
 import adbasfor
-from adbasfor import ADBASFOR, Event, Output, Param, Weather
+from adbasfor import Event, Output, Param, Weather
+from adbasfor.torch import ADBASFOR
 
 
 def run_numpy(arrays, ndays=None):
