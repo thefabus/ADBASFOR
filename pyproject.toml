@@ -8,6 +8,9 @@ version = "0.1"
 description = "The Fortran forest model BASFOR as a differentiable PyTorch operation"
 readme = "README.md"
 requires-python = ">=3.11"
+# The wheel contains the compiled BASFOR, so it carries both notices.
+license = "MIT"
+license-files = ["LICENSE", "basfor/LICENSE"]
 dependencies = [
   "cffi>=1.16",
   "numpy>=1.26",

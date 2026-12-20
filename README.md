@@ -44,3 +44,7 @@ You need Docker; nothing else has to be installed. The build runs on Debian 12 w
 To work on the code, open the VSCode Dev Container and run `just build` or `just test`.
 
 The tests compare the output with the original R and gfortran version of BASFOR on all four example sites, and the gradients with finite differences for every parameter and output, for both variants. Further tests check the Python interface (shapes, dtypes, error messages, a network in front of the model) and the parameter and output names against BASFOR's own files.
+
+## Licence
+
+ADBASFOR is under the [MIT licence](LICENSE). The original BASFOR in `basfor/` is under the MIT licence of its author, Marcel van Oijen ([basfor/LICENSE](basfor/LICENSE)).
