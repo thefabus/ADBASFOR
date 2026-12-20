@@ -9,6 +9,7 @@ Padding only adds what BASFOR reads as nothing: parameter slots after the last p
 rows after the last day, calendar rows of -1. Nothing the caller passes is cut off.
 """
 
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -51,6 +52,10 @@ ffi.cdef(_CDEF)
 _LIBRARIES = {
     variant: ffi.dlopen(str(Path(__file__).parent / "lib" / f"BASFOR_{variant}.so")) for variant in VARIANTS
 }
+# The Fortran module state is shared by all calls of a library, and cffi releases the GIL during a
+# call, so calls from several threads at once would overwrite each other's state. One call at a
+# time per library.
+_LOCKS = {variant: threading.Lock() for variant in VARIANTS}
 
 # The shapes the Fortran code declares. A wrong shape would make it read or write past the
 # arrays, so the calls check them, although `forward` and `backward` already produced these shapes.
@@ -82,7 +87,8 @@ def call_BASFOR_C(*arrays, ndays: int, variant: Variant) -> np.ndarray:
     library = _LIBRARIES[check_variant(variant)]
     args = _prepare(arrays, ndays)
     y = np.zeros((ndays, NOUT), dtype=np.float64, order="F")
-    library.BASFOR_C(*(_pointer(a) for a in args.values()), ndays, NOUT, _pointer(y))
+    with _LOCKS[variant]:
+        library.BASFOR_C(*(_pointer(a) for a in args.values()), ndays, NOUT, _pointer(y))
     return y
 
 
@@ -101,7 +107,8 @@ def call_dBASFOR_C(*arrays, ndays: int, y, variant: Variant) -> tuple[np.ndarray
     # Enzyme's reverse mode takes the output as a scratch array and the output weights as its shadow.
     scratch = np.zeros_like(y)
     pointers = [p for name, a in args.items() for p in (_pointer(a), _pointer(grads[name]))]
-    library.dBASFOR_C(*pointers, ndays, NOUT, _pointer(scratch), _pointer(y))
+    with _LOCKS[variant]:
+        library.dBASFOR_C(*pointers, ndays, NOUT, _pointer(scratch), _pointer(y))
     return tuple(grads.values())
 
 

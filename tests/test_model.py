@@ -3,6 +3,7 @@
 import platform
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -68,3 +69,16 @@ def test_repeated_gradients_are_independent(site):
     second = site.gradient(weights)
     for name in first:
         np.testing.assert_array_equal(second[name], first[name], err_msg=name)
+
+
+def test_concurrent_runs_are_independent(site):
+    """The libraries keep Fortran module state; calls from several threads must not share it."""
+    scales = [1.0, 1.05, 0.95, 1.1]
+
+    def run(scale):
+        return site.run(params=site.inputs["params"] * scale)
+
+    expected = [run(scale) for scale in scales]
+    with ThreadPoolExecutor(len(scales)) as pool:
+        for output, reference in zip(pool.map(run, scales), expected, strict=True):
+            np.testing.assert_array_equal(output, reference)
