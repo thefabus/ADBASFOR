@@ -8,9 +8,7 @@ tests/test_schema.py checks both against those files.
 """
 
 from enum import IntEnum
-from typing import Literal, TypedDict, get_args
-
-import torch
+from typing import Generic, Literal, TypedDict, TypeVar, get_args
 
 # BASFOR selects its variant at compile time, so each one is its own library: BASFOR_<variant>.so.
 Variant = Literal["coniferous", "deciduous"]
@@ -153,18 +151,22 @@ class Output(IntEnum):
     NemissionNO = 35
 
 
-class Drivers(TypedDict):
-    """Everything but the parameters that a run takes, as keyword arguments of `ADBASFOR`.
+Array = TypeVar("Array")
+
+
+class Drivers(TypedDict, Generic[Array]):
+    """Everything but the parameters that a run takes, as keyword arguments, in the array type of
+    the front end: `Drivers[np.ndarray]` for `adbasfor.run`, `Drivers[torch.Tensor]` for the module.
 
     `weather` has one row per day and the columns of `Weather`. Each calendar has one row per
     event, at most CALENDAR_ROWS, with the columns of `Event`; an empty calendar has shape (0, 3).
     """
 
-    weather: torch.Tensor
-    fertilisation: torch.Tensor
-    n_deposition: torch.Tensor
-    pruning: torch.Tensor
-    thinning: torch.Tensor
+    weather: Array
+    fertilisation: Array
+    n_deposition: Array
+    pruning: Array
+    thinning: Array
 
 
 DRIVERS: tuple[str, ...] = tuple(Drivers.__annotations__)
@@ -175,7 +177,7 @@ NWEATHER = len(Weather)
 NEVENT = len(Event)
 NOUT = len(Output)
 
-# Array sizes fixed by the Fortran code; the boundary pads the inputs to them.
+# Array sizes fixed by the Fortran code; adbasfor._native pads the inputs to them.
 NMAXDAYS = 60000  # rows of the weather matrix
 PARAM_SLOTS = 100  # length of the parameter vector; the slots after the last parameter are unused
 CALENDAR_ROWS = 100  # rows of each calendar; BASFOR marks unused rows with -1

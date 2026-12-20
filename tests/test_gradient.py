@@ -4,13 +4,11 @@ from functools import cache
 
 import numpy as np
 import pytest
-import torch
 from conftest import site_run
 
 from adbasfor import Event, Output, Param, Weather
-from adbasfor.boundary import to_fortran
-from adbasfor.call import call_dBASFOR_C
-from adbasfor.schema import NOUT
+from adbasfor._native import call_dBASFOR_C
+from adbasfor.schema import CALENDAR_ROWS, CALENDARS, NMAXDAYS, NOUT, PARAM_SLOTS
 
 STEPS = (1e-4, 1e-5, 1e-6)
 LAST_DECADE = 3650  # days
@@ -106,12 +104,15 @@ def test_most_parameters_affect_gpp(site):
     assert np.count_nonzero(gradient) >= NONZERO_GPP_GRADIENTS[site.variant]
 
 
-def test_interface_returns_the_gradient_of_the_library(site):
-    """The public interface pads, casts and trims around dBASFOR_C without changing its gradient."""
+def test_vjp_returns_the_gradient_of_the_library(site):
+    """`adbasfor.vjp` pads and trims around dBASFOR_C without changing its gradient."""
     weights = output_weights(site, Output.GPP_gCm2d)
-    inputs = {name: torch.from_numpy(x) for name, x in site.inputs.items()}
-    params = inputs.pop("params")
-    fortran = to_fortran(params, inputs, None)
-    arrays = [x.numpy() for x in fortran.tensors]
-    expected = call_dBASFOR_C(*arrays, ndays=site.ndays, y=weights, variant=site.variant)[0][: len(Param)]
+    # Rows and fill of each input in the sizes of the Fortran code; unused calendar rows are -1.
+    fortran = {"params": (PARAM_SLOTS, 0), "weather": (NMAXDAYS, 0)}
+    fortran.update(dict.fromkeys(CALENDARS, (CALENDAR_ROWS, -1)))
+    padded = []
+    for name, x in site.inputs.items():
+        rows, fill = fortran[name]
+        padded.append(np.pad(x, [(0, rows - len(x))] + [(0, 0)] * (x.ndim - 1), constant_values=fill))
+    expected = call_dBASFOR_C(*padded, ndays=site.ndays, y=weights, variant=site.variant)[0][: len(Param)]
     np.testing.assert_array_equal(site.gradient(weights)["params"], expected)

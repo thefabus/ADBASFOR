@@ -1,5 +1,9 @@
-"""Shapes, dtypes, layouts and devices of the public interface, and its use behind a network."""
+"""Shapes, dtypes, layouts and devices of the PyTorch module, and its use behind a network."""
 
+import math
+import re
+
+import numpy as np
 import pytest
 import torch
 from conftest import SHORT_DAYS
@@ -115,3 +119,34 @@ def test_cuda_tensors_are_run_on_the_cpu(model, inputs):
 
 def test_variant_is_shown():
     assert repr(ADBASFOR("deciduous")) == "ADBASFOR(variant='deciduous')"
+
+
+def test_module_matches_the_numpy_interface(site):
+    """The module returns the output and gradients of `adbasfor.run` and `adbasfor.vjp`, unchanged."""
+    weights = np.zeros((site.ndays, len(Output)))
+    weights[-3650:, Output.GPP_gCm2d] = 1 / 3650
+    inputs = {name: torch.tensor(x, requires_grad=True) for name, x in site.inputs.items()}
+    output = ADBASFOR(site.variant)(**inputs)
+    (output * torch.from_numpy(weights)).sum().backward()
+    np.testing.assert_array_equal(output.detach().numpy(), site.run())
+    expected = site.gradient(weights)
+    for name, x in inputs.items():
+        np.testing.assert_array_equal(x.grad.numpy(), expected[name], err_msg=name)
+
+
+def test_arrays_are_not_tensors(model, inputs):
+    inputs["weather"] = inputs["weather"].numpy()
+    with pytest.raises(TypeError, match="weather must be a torch.Tensor, got ndarray"):
+        model(**inputs)
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf])
+def test_non_finite_incoming_gradient(model, inputs, value):
+    params = inputs.pop("params").requires_grad_()
+    output = model(params, **inputs)
+    weights = torch.zeros_like(output)
+    weights[17, Output.GPP_gCm2d] = value
+    position = (17, int(Output.GPP_gCm2d))
+    message = f"the incoming gradient of the output contains {value} at index {position}"
+    with pytest.raises(ValueError, match=re.escape(message)):
+        (output * weights).sum().backward()

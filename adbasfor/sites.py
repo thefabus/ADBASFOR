@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-import torch
 
 from .schema import NEVENT, Drivers, Param, Variant, Weather
 
@@ -83,25 +82,25 @@ SITES = tuple(SETTINGS)
 
 @dataclass(frozen=True)
 class Site:
-    """All inputs of one model run, and the variant to run them with: `ADBASFOR(site.variant)(site.params,
-    **site.drivers)`."""
+    """All inputs of one model run as float64 arrays, and the variant to run them with:
+    `adbasfor.run(site.params, variant=site.variant, **site.drivers)`."""
 
     name: str
     variant: Variant
-    params: torch.Tensor  # the 59 parameters, in the order of Param
-    drivers: Drivers
+    params: np.ndarray  # the 59 parameters, in the order of Param
+    drivers: Drivers[np.ndarray]
 
     @property
     def ndays(self) -> int:
         return len(self.drivers["weather"])
 
 
-def calendar(rows: list[tuple[float, float, float]]) -> torch.Tensor:
+def calendar(rows: list[tuple[float, float, float]]) -> np.ndarray:
     """A management calendar of shape (events, 3): year, doy, amount."""
-    return torch.tensor(rows, dtype=torch.float64).reshape(-1, NEVENT)
+    return np.array(rows, dtype=np.float64).reshape(-1, NEVENT)
 
 
-def read_weather(path: Path, year: int, doy: int, ndays: int) -> torch.Tensor:
+def read_weather(path: Path, year: int, doy: int, ndays: int) -> np.ndarray:
     """Weather of `ndays` days starting at the given date, shape (ndays, 7) with the columns of Weather."""
     with path.open() as file:
         header = file.readline().split()
@@ -113,15 +112,15 @@ def read_weather(path: Path, year: int, doy: int, ndays: int) -> torch.Tensor:
     selected = weather[starts[0] : starts[0] + ndays]
     if len(selected) < ndays:
         raise ValueError(f"{path} has only {len(selected)} days from {year}-{doy}, the site needs {ndays}")
-    return torch.from_numpy(selected)
+    return selected
 
 
-def read_params(path: Path, column: int) -> torch.Tensor:
+def read_params(path: Path, column: int) -> np.ndarray:
     """One column (1-based) of parameters/parameters.txt, after checking its names against Param."""
     names = np.loadtxt(path, skiprows=1, usecols=0, dtype=str, ndmin=1)
     if list(names) != list(Param.__members__):
         raise ValueError(f"the parameters in {path} differ from adbasfor.Param")
-    return torch.from_numpy(np.loadtxt(path, skiprows=1, usecols=column, dtype=np.float64, ndmin=1))
+    return np.loadtxt(path, skiprows=1, usecols=column, dtype=np.float64, ndmin=1)
 
 
 def load_site(name: str, basfor: Path) -> Site:

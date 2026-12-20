@@ -131,8 +131,9 @@ from adbasfor import ADBASFOR, Output, Param
 from adbasfor.sites import load_site
 
 site = load_site("CONIFEROUS-1", Path("basfor"))
-params = site.params.clone().requires_grad_()
-output = ADBASFOR(site.variant)(params, **{**site.drivers, "weather": site.drivers["weather"][:400]})
+params = torch.from_numpy(site.params).requires_grad_()
+drivers = {name: torch.from_numpy(x) for name, x in {**site.drivers, "weather": site.drivers["weather"][:400]}.items()}
+output = ADBASFOR(site.variant)(params, **drivers)
 output[:, Output.GPP_gCm2d].mean().backward()
 assert torch.isfinite(output).all() and torch.isfinite(params.grad).all()
 assert params.grad[Param.LUEMAX] > 0, "more light use efficiency must raise GPP"

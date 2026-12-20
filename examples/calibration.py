@@ -56,7 +56,7 @@ class Observations:
 
 def row_of(site: Site, year, doy) -> np.ndarray:
     """Rows of the dates in the model output of the site."""
-    dates = site.drivers["weather"][:, [Weather.year, Weather.doy]].long().tolist()
+    dates = site.drivers["weather"][:, [Weather.year, Weather.doy]].astype(np.int64).tolist()
     row = {tuple(date): i for i, date in enumerate(dates)}
     wanted = np.column_stack([year, doy]).astype(np.int64).tolist()
     try:
@@ -150,11 +150,13 @@ class Calibration:
         if len(self.observations) != len(observations):
             raise ValueError(f"two data sets of {self.site.name} have the same output")
         self.model = ADBASFOR(self.site.variant)
+        self.params = torch.from_numpy(self.site.params)
+        self.drivers = {name: torch.from_numpy(x) for name, x in self.site.drivers.items()}
         self.beta = torch.distributions.Beta(1 + 4 * self.prior_mode, 5 - 4 * self.prior_mode)
 
     def run(self, scaled: torch.Tensor) -> torch.Tensor:
-        params = self.site.params.index_put((self.positions,), self.low + scaled * self.range)
-        return self.model(params, **self.site.drivers)
+        params = self.params.index_put((self.positions,), self.low + scaled * self.range)
+        return self.model(params, **self.drivers)
 
     def log_likelihood(self, output: torch.Tensor) -> torch.Tensor:
         return sum(data.log_likelihood(output) for data in self.observations.values())

@@ -7,9 +7,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import torch
 from conftest import site_run
 
+import adbasfor
 from adbasfor import ADBASFOR
 from adbasfor.schema import NOUT
 from adbasfor.sites import SETTINGS, SITES
@@ -45,15 +45,17 @@ def test_output_matches_the_original_model(name, reference_libraries, tmp_path):
 
 def test_variants_differ():
     """Guards against both variants resolving to the same library or module state."""
-    coniferous = ADBASFOR("coniferous")
-    deciduous = ADBASFOR("deciduous")
-    inputs = {name: torch.from_numpy(x) for name, x in site_run("DECIDUOUS-1").inputs.items()}
-    assert not torch.equal(coniferous(**inputs), deciduous(**inputs))
+    inputs = site_run("DECIDUOUS-1").inputs
+    coniferous = adbasfor.run(**inputs, variant="coniferous")
+    deciduous = adbasfor.run(**inputs, variant="deciduous")
+    assert not np.array_equal(coniferous, deciduous)
 
 
-def test_unknown_variant_is_rejected():
+def test_unknown_variant_is_rejected(arrays):
     with pytest.raises(ValueError, match="variant"):
         ADBASFOR("evergreen")
+    with pytest.raises(ValueError, match="variant"):
+        adbasfor.run(**arrays, variant="evergreen")
 
 
 def test_repeated_runs_are_independent(site):

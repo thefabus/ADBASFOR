@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import torch
 
+import adbasfor
 from adbasfor import ADBASFOR, Variant
 from adbasfor.sites import Site, load_site
 
@@ -24,7 +25,7 @@ def cached_site(name: str) -> Site:
 
 @dataclass(frozen=True)
 class SiteRun:
-    """An example site as float64 arrays, run through the public interface."""
+    """An example site as float64 arrays, run through the NumPy interface."""
 
     name: str
     variant: Variant
@@ -34,25 +35,18 @@ class SiteRun:
     def ndays(self) -> int:
         return len(self.inputs["weather"])
 
-    def _run(self, inputs: dict[str, torch.Tensor]) -> torch.Tensor:
-        return ADBASFOR(self.variant)(**inputs)
-
     def run(self, **changed: np.ndarray) -> np.ndarray:
-        inputs = {name: torch.from_numpy(x) for name, x in {**self.inputs, **changed}.items()}
-        return self._run(inputs).numpy()
+        return adbasfor.run(**{**self.inputs, **changed}, variant=self.variant)
 
     def gradient(self, output_weights: np.ndarray) -> dict[str, np.ndarray]:
         """Gradient of sum(output_weights * output) with respect to every input."""
-        inputs = {name: torch.tensor(x, requires_grad=True) for name, x in self.inputs.items()}
-        (self._run(inputs) * torch.from_numpy(output_weights)).sum().backward()
-        return {name: x.grad.numpy() for name, x in inputs.items()}
+        return adbasfor.vjp(grad_output=output_weights, **self.inputs, variant=self.variant)
 
 
 @cache
 def site_run(name: str) -> SiteRun:
     site = cached_site(name)
-    inputs = {"params": site.params, **site.drivers}
-    return SiteRun(site.name, site.variant, {name: x.numpy().copy() for name, x in inputs.items()})
+    return SiteRun(site.name, site.variant, {"params": site.params, **site.drivers})
 
 
 @pytest.fixture(scope="session", params=SITE_OF_VARIANT.values(), ids=SITE_OF_VARIANT.keys())
@@ -62,11 +56,16 @@ def site(request) -> SiteRun:
 
 
 @pytest.fixture
-def inputs() -> dict[str, torch.Tensor]:
-    """Fresh float64 tensors of the first SHORT_DAYS days of CONIFEROUS-1: `model(**inputs)`."""
-    site = cached_site("CONIFEROUS-1")
-    drivers = {**site.drivers, "weather": site.drivers["weather"][:SHORT_DAYS]}
-    return {name: x.clone() for name, x in {"params": site.params, **drivers}.items()}
+def arrays() -> dict[str, np.ndarray]:
+    """Fresh float64 arrays of the first SHORT_DAYS days of CONIFEROUS-1: `adbasfor.run(**arrays, ...)`."""
+    inputs = site_run("CONIFEROUS-1").inputs
+    return {name: x[:SHORT_DAYS].copy() if name == "weather" else x.copy() for name, x in inputs.items()}
+
+
+@pytest.fixture
+def inputs(arrays) -> dict[str, torch.Tensor]:
+    """The same as tensors: `model(**inputs)`."""
+    return {name: torch.from_numpy(x) for name, x in arrays.items()}
 
 
 @pytest.fixture(scope="session")

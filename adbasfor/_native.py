@@ -2,9 +2,14 @@
 
 Both take the six inputs in the sizes the Fortran code declares, in the order of `_SHAPES`:
 params padded to PARAM_SLOTS, weather to NMAXDAYS rows, each calendar to CALENDAR_ROWS rows.
-`adbasfor.ADBASFOR` brings the caller's inputs to these sizes.
+`forward` and `backward` take them in the caller's sizes, pad them and trim the gradients back.
+Nothing here checks the values: every front end validates its inputs with `adbasfor.core` first.
+
+Padding only adds what BASFOR reads as nothing: parameter slots after the last parameter, weather
+rows after the last day, calendar rows of -1. Nothing the caller passes is cut off.
 """
 
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +20,7 @@ from .schema import (
     CALENDARS,
     NEVENT,
     NMAXDAYS,
+    NO_EVENT,
     NOUT,
     NWEATHER,
     PARAM_SLOTS,
@@ -47,7 +53,7 @@ _LIBRARIES = {
 }
 
 # The shapes the Fortran code declares. A wrong shape would make it read or write past the
-# arrays, so the calls check them, although `adbasfor.boundary` already produced these shapes.
+# arrays, so the calls check them, although `forward` and `backward` already produced these shapes.
 _SHAPES = {
     "params": (PARAM_SLOTS,),
     "weather": (NMAXDAYS, NWEATHER),
@@ -97,3 +103,34 @@ def call_dBASFOR_C(*arrays, ndays: int, y, variant: Variant) -> tuple[np.ndarray
     pointers = [p for name, a in args.items() for p in (_pointer(a), _pointer(grads[name]))]
     library.dBASFOR_C(*pointers, ndays, NOUT, _pointer(scratch), _pointer(y))
     return tuple(grads.values())
+
+
+def _pad(array: np.ndarray, rows: int, fill: float) -> np.ndarray:
+    """`array` as float64 in Fortran order, filled with `fill` to `rows` rows."""
+    padded = np.full((rows, *array.shape[1:]), fill, dtype=np.float64, order="F")
+    padded[: len(array)] = array
+    return padded
+
+
+def _pad_inputs(arrays: Sequence[np.ndarray]) -> list[np.ndarray]:
+    params, weather, *calendars = arrays
+    return [
+        _pad(params, PARAM_SLOTS, 0.0),
+        _pad(weather, NMAXDAYS, 0.0),
+        *(_pad(calendar, CALENDAR_ROWS, NO_EVENT) for calendar in calendars),
+    ]
+
+
+def forward(variant: Variant, arrays: Sequence[np.ndarray], ndays: int) -> np.ndarray:
+    """Run the model on params and the drivers (in the order of DRIVERS) in the caller's sizes;
+    returns the float64 output of shape (ndays, NOUT)."""
+    return call_BASFOR_C(*_pad_inputs(arrays), ndays=ndays, variant=variant)
+
+
+def backward(
+    variant: Variant, arrays: Sequence[np.ndarray], ndays: int, grad_output: np.ndarray
+) -> tuple[np.ndarray, ...]:
+    """Gradients of sum(grad_output * output) with respect to the inputs of `forward`, as float64
+    arrays in the caller's sizes."""
+    grads = call_dBASFOR_C(*_pad_inputs(arrays), ndays=ndays, y=grad_output, variant=variant)
+    return tuple(np.ascontiguousarray(grad[: len(array)]) for grad, array in zip(grads, arrays, strict=True))

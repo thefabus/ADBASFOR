@@ -17,19 +17,21 @@ Wheels exist for Linux on x86-64 and arm64 and for macOS on Apple silicon (macOS
 
 ```python
 from pathlib import Path
+import torch
 from adbasfor import ADBASFOR, Output, Param
 from adbasfor.sites import load_site
 
 site = load_site("CONIFEROUS-1", Path("basfor"))  # an example site, from a BASFOR checkout
 model = ADBASFOR(site.variant)
 
-params = site.params.clone().requires_grad_()  # the 59 parameters, indexed by Param
-output = model(params, **site.drivers)  # (days, 36), columns indexed by Output
+params = torch.from_numpy(site.params).requires_grad_()  # the 59 parameters, indexed by Param
+drivers = {name: torch.from_numpy(x) for name, x in site.drivers.items()}
+output = model(params, **drivers)  # (days, 36), columns indexed by Output
 output[:, Output.GPP_gCm2d].mean().backward()
 params.grad[Param.LUEMAX]  # d mean(GPP) / d LUEMAX
 ```
 
-`model(params, *, weather, fertilisation, n_deposition, pruning, thinning, ndays=None)` takes the 59 parameters, daily weather of shape (days, 7) and four event calendars of shape (events, 3); `site.drivers` holds those of an example site. Both variants of BASFOR are built, coniferous and deciduous. Gradients flow to every tensor input in any floating dtype, so the parameters can also come from a neural network, and invalid inputs raise a `ValueError` that names the argument.
+`model(params, *, weather, fertilisation, n_deposition, pruning, thinning, ndays=None)` takes the 59 parameters, daily weather of shape (days, 7) and four event calendars of shape (events, 3); `site.drivers` holds those of an example site as NumPy arrays. Both variants of BASFOR are built, coniferous and deciduous. Gradients flow to every tensor input in any floating dtype, so the parameters can also come from a neural network, and invalid inputs raise a `ValueError` that names the argument.
 
 With gradients, calibration is ordinary PyTorch. `examples/calibration.py` holds the original Bayesian calibration problem (53 parameters, data, likelihood and prior); run from `examples/`, this finds its most probable parameters:
 
