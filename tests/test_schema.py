@@ -2,7 +2,7 @@
 
 import re
 
-import pandas as pd
+import polars as pl
 from conftest import BASFOR
 
 from adbasfor.schema import Output, Param, Weather
@@ -11,8 +11,8 @@ BASFOR_F90 = (BASFOR / "model/BASFOR.f90").read_text()
 
 
 def test_params_follow_the_parameter_file():
-    table = pd.read_csv(BASFOR / "parameters/parameters.txt", sep="\t", index_col=0)
-    assert list(table.index) == [param.name for param in Param]
+    table = pl.read_csv(BASFOR / "parameters/parameters.txt", separator="\t")
+    assert table.to_series(0).to_list() == [param.name for param in Param]
 
 
 def test_params_follow_set_params():

@@ -12,7 +12,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-import pandas as pd  # noqa: E402
+import polars as pl  # noqa: E402
 
 ROOT = Path(__file__).parent.parent
 RESULTS = ROOT / "results"
@@ -36,7 +36,7 @@ def main() -> None:
             run = results[key]
             ax.step(run["seconds"], run["best"], where="post", label=label, color=colour, ls=style, lw=1.8)
     for i, path in enumerate(sorted(RESULTS.glob("mcmc_seed*.csv"))):
-        chain = pd.read_csv(path)
+        chain = pl.read_csv(path)
         label = "Original Metropolis MCMC, 3 seeds" if i == 0 else None
         ax.step(
             chain["seconds"], chain["best"], where="post", label=label, color=MCMC_COLOUR, lw=1.0, alpha=0.8

@@ -25,7 +25,6 @@ license-files = ["LICENSE", "basfor/LICENSE"]
 dependencies = [
   "cffi>=1.16",
   "numpy>=1.26",
-  "pandas>=2.2",
   "torch>=2.4",
 ]
 
@@ -35,7 +34,7 @@ Issues = "https://github.com/thefabus/ADBASFOR/issues"
 "Original BASFOR" = "https://github.com/MarcelVanOijen/BASFOR"
 
 [dependency-groups]
-demo = ["matplotlib>=3.9", "scipy>=1.13"]
+demo = ["matplotlib>=3.9", "polars>=1.0", "scipy>=1.13"]
 dev = [{ include-group = "demo" }, "pytest>=8", "rust-just"]
 
 [tool.scikit-build]

@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 import torch
 
 from .schema import NEVENT, Drivers, Param, Variant, Weather
@@ -104,24 +103,25 @@ def calendar(rows: list[tuple[float, float, float]]) -> torch.Tensor:
 
 def read_weather(path: Path, year: int, doy: int, ndays: int) -> torch.Tensor:
     """Weather of `ndays` days starting at the given date, shape (ndays, 7) with the columns of Weather."""
-    weather = pd.read_csv(path, sep=r"\s+", header=0, dtype=np.float64)
-    start = 0
-    while weather.iloc[start]["year"] < year:
-        start += 1
-    while weather.iloc[start]["doy"] < doy:
-        start += 1
-    selected = weather.iloc[start : start + ndays]
+    with path.open() as file:
+        header = file.readline().split()
+    columns = [header.index(column.name) for column in Weather]
+    weather = np.loadtxt(path, skiprows=1, usecols=columns, dtype=np.float64, ndmin=2)
+    starts = np.flatnonzero((weather[:, Weather.year] == year) & (weather[:, Weather.doy] == doy))
+    if len(starts) == 0:
+        raise ValueError(f"{path} has no day {year}-{doy}")
+    selected = weather[starts[0] : starts[0] + ndays]
     if len(selected) < ndays:
         raise ValueError(f"{path} has only {len(selected)} days from {year}-{doy}, the site needs {ndays}")
-    return torch.from_numpy(selected[[column.name for column in Weather]].to_numpy())
+    return torch.from_numpy(selected)
 
 
 def read_params(path: Path, column: int) -> torch.Tensor:
     """One column (1-based) of parameters/parameters.txt, after checking its names against Param."""
-    parameters = pd.read_csv(path, sep="\t", header=0, index_col=0)
-    if list(parameters.index) != list(Param.__members__):
+    names = np.loadtxt(path, skiprows=1, usecols=0, dtype=str, ndmin=1)
+    if list(names) != list(Param.__members__):
         raise ValueError(f"the parameters in {path} differ from adbasfor.Param")
-    return torch.from_numpy(parameters.iloc[:, column - 1].to_numpy(dtype=np.float64, copy=True))
+    return torch.from_numpy(np.loadtxt(path, skiprows=1, usecols=column, dtype=np.float64, ndmin=1))
 
 
 def load_site(name: str, basfor: Path) -> Site:

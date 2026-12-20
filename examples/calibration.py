@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
+import polars as pl
+import polars.selectors as cs
 import torch
 
 from adbasfor import ADBASFOR, Output, Param, Weather
@@ -54,32 +55,34 @@ class Observations:
 
 
 def row_of(site: Site, year, doy) -> np.ndarray:
-    """Row of a date in the model output of the site."""
-    dates = pd.MultiIndex.from_arrays(
-        site.drivers["weather"][:, [Weather.year, Weather.doy]].long().T.numpy()
-    )
-    rows = dates.get_indexer(pd.MultiIndex.from_arrays([year, doy]))
-    if (rows < 0).any():
-        raise ValueError(f"measurements outside the simulated period of {site.name}")
-    return rows
+    """Rows of the dates in the model output of the site."""
+    dates = site.drivers["weather"][:, [Weather.year, Weather.doy]].long().tolist()
+    row = {tuple(date): i for i, date in enumerate(dates)}
+    wanted = np.column_stack([year, doy]).astype(np.int64).tolist()
+    try:
+        return np.array([row[tuple(date)] for date in wanted])
+    except KeyError:
+        raise ValueError(f"measurements outside the simulated period of {site.name}") from None
 
 
-def interval_means(site: Site, table: pd.DataFrame, column: str, output: Output) -> Observations:
+def interval_means(site: Site, table: pl.DataFrame, column: str, output: Output) -> Observations:
     """Means over consecutive intervals, using only full ones without missing values."""
-    blocks = table.groupby(np.arange(len(table)) // INTERVAL)
-    complete = blocks[column].count() == INTERVAL
-    mean = blocks[column].mean()[complete].to_numpy()
-    start = blocks[["year", "doy"]].first()[complete]
+    blocks = (
+        table.group_by(pl.int_range(pl.len()) // INTERVAL, maintain_order=True)
+        .agg(pl.col(column).count().alias("count"), pl.col(column).mean(), pl.first("year", "doy"))
+        .filter(pl.col("count") == INTERVAL)
+    )
+    mean = blocks[column].to_numpy()
     return Observations(
         output=output,
-        rows=torch.tensor(row_of(site, start["year"], start["doy"])),
+        rows=torch.tensor(row_of(site, blocks["year"], blocks["doy"])),
         days=INTERVAL,
         mean=torch.tensor(mean),
         error=torch.tensor(np.maximum(RELATIVE_ERROR * np.abs(mean), MINIMUM_ERROR)),
     )
 
 
-def measurements(site: Site, table: pd.DataFrame, days: int) -> list[Observations]:
+def measurements(site: Site, table: pl.DataFrame, days: int) -> list[Observations]:
     """One set per output of measurements with their own error, each compared with the mean of the
     `days` days up to its date."""
     return [
@@ -87,20 +90,30 @@ def measurements(site: Site, table: pd.DataFrame, days: int) -> list[Observation
             output=Output[output],
             rows=torch.tensor(row_of(site, group["year"], group["doy"]) - (days - 1)),
             days=days,
-            mean=torch.tensor(group["value"].to_numpy(dtype=np.float64)),
-            error=torch.tensor(group["error"].to_numpy(dtype=np.float64)),
+            mean=torch.tensor(group["value"].to_numpy()),
+            error=torch.tensor(group["error"].to_numpy()),
         )
-        for output, group in table.groupby("output", sort=False)
+        for (output,), group in table.group_by("output", maintain_order=True)
     ]
+
+
+def read_table(path: Path, names: list[str] | None = None) -> pl.DataFrame | None:
+    """A tab-separated file of the original BASFOR, with numbers as float64 and NA as missing."""
+    if not path.exists():
+        return None
+    table = pl.read_csv(
+        path, separator="\t", has_header=names is None, new_columns=names, null_values="NA",
+        infer_schema_length=None,
+    )  # fmt: skip
+    return table.with_columns(cs.numeric().cast(pl.Float64))
 
 
 def load_observations(site: Site) -> list[Observations]:
     """The data sets of the site; those without a file are left out, as in the original."""
     columns = ["output", "year", "doy", "value", "error"]
 
-    def read(kind: str, **options) -> pd.DataFrame | None:
-        path = BASFOR / f"data/data_{kind}_{site.name}.txt"
-        return pd.read_csv(path, sep=r"\s+", **options) if path.exists() else None
+    def read(kind: str, **options) -> pl.DataFrame | None:
+        return read_table(BASFOR / f"data/data_{kind}_{site.name}.txt", **options)
 
     observations = []
     if (daily := read("daily", names=columns)) is not None:
@@ -123,15 +136,15 @@ class Calibration:
 
     def __init__(self, site: str = "CONIFEROUS-1"):
         self.site = load_site(site, BASFOR)
-        prior = pd.read_csv(
+        prior = read_table(
             BASFOR / f"parameters/parameters_BC_{self.site.name}.txt",
-            sep=r"\s+", names=["low", "mode", "high", "site"], index_col=0,
-        )  # fmt: skip
-        self.names = list(prior.index)
+            names=["name", "low", "mode", "high", "site"],
+        )
+        self.names = prior["name"].to_list()
         self.low = torch.tensor(prior["low"].to_numpy())
         self.range = torch.tensor((prior["high"] - prior["low"]).to_numpy())
         self.prior_mode = (torch.tensor(prior["mode"].to_numpy()) - self.low) / self.range
-        self.positions = torch.tensor([Param[name] for name in prior.index])
+        self.positions = torch.tensor([Param[name] for name in self.names])
         observations = load_observations(self.site)
         self.observations = {data.output.name: data for data in observations}
         if len(self.observations) != len(observations):

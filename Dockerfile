@@ -105,7 +105,7 @@ FROM python-$TEST_PYTHON AS wheel-test
 COPY --from=uv /uv /usr/local/bin/
 COPY --from=wheel / /dist
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --system --torch-backend cpu /dist/*.whl pytest
+    uv pip install --system --torch-backend cpu /dist/*.whl pytest polars
 WORKDIR /app
 COPY pyproject.toml ./
 COPY basfor basfor
