@@ -8,6 +8,17 @@ version = "0.1"
 description = "The Fortran forest model BASFOR as a differentiable PyTorch operation"
 readme = "README.md"
 requires-python = ">=3.11"
+authors = [{ name = "Fabian Kabus" }]
+keywords = ["automatic differentiation", "Enzyme", "PyTorch", "Fortran", "forest model", "Bayesian calibration"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Fortran",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering",
+]
 # The wheel contains the compiled BASFOR, so it carries both notices.
 license = "MIT"
 license-files = ["LICENSE", "basfor/LICENSE"]
@@ -17,6 +28,11 @@ dependencies = [
   "pandas>=2.2",
   "torch>=2.4",
 ]
+
+[project.urls]
+Repository = "https://github.com/thefabus/ADBASFOR"
+Issues = "https://github.com/thefabus/ADBASFOR/issues"
+"Original BASFOR" = "https://github.com/MarcelVanOijen/BASFOR"
 
 [dependency-groups]
 demo = ["matplotlib>=3.9", "scipy>=1.13"]
