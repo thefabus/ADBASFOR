@@ -1,3 +1,5 @@
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><img src="docs/logo.svg" alt="ADBASFOR logo: a conifer growing out of the partial-derivative sign" width="160"></picture></p>
+
 # ADBASFOR
 
 The Fortran forest model BASFOR, differentiated with [Enzyme](https://github.com/EnzymeAD/Enzyme) and wrapped as a PyTorch operation. Both variants of the model are differentiated: coniferous and deciduous (with phenology). BASFOR selects the variant at compile time, so each is its own library with the same interface.
@@ -22,6 +24,9 @@ output[:, Output.GPP_gCm2d].mean().backward()  # params.grad[Param.LUEMAX]: d(me
 
 `examples/calibration.py` is the original calibration problem in PyTorch, for both sites with calibration data; a test checks it against the R version.
 
+## How it works
+
+CMake compiles the Fortran with flang to LLVM IR, links it with a small C++ entry point (`native/adbasfor.cpp`) that calls `__enzyme_autodiff`, and runs Enzyme on the merged module. The result is one shared library per variant holding the model and its reverse-mode derivative. Python loads it with cffi and registers it as a `torch.library.custom_op`, whose backward calls the derivative.
 ## Layout
 
 | Path | Content |
@@ -44,7 +49,7 @@ You need Docker; nothing else has to be installed. The build runs on Debian 12 w
 
 To work on the code, open the VSCode Dev Container and run `just build` or `just test`.
 
-The tests compare the output with the original R and gfortran version of BASFOR on all four example sites, and the gradients with finite differences for every parameter and output, for both variants. Further tests check the Python interface (shapes, dtypes, error messages, a network in front of the model) and the parameter and output names against BASFOR's own files.
+The tests compare the output with the original R and gfortran version of BASFOR on all four example sites, to a relative 1e-8 (1e-3 for the deciduous sites on arm64, where flang and gfortran round differently and the phenology amplifies it), and the gradients with finite differences for every parameter and output, for both variants. Further tests check the Python interface (shapes, dtypes, error messages, a network in front of the model) and the parameter and output names against BASFOR's own files.
 
 ## Licence
 
