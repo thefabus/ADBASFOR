@@ -23,9 +23,14 @@ jobs:
       - run: uvx ruff@0.17.7 check .
       - run: uvx ruff@0.17.7 format --check .
 
-  test:
+  linux:
     # Builds the wheel in the pinned container, runs all tests against it and exports it.
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-latest, arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -37,9 +42,73 @@ jobs:
           target: wheel
           outputs: type=local,dest=dist
           # Caches every stage, so that LLVM and Enzyme are only built when their pins change.
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=linux-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=linux-${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         with:
-          name: wheel
+          name: wheel-linux-${{ matrix.arch }}
+          path: dist/*.whl
+
+  linux-wheel:
+    # Installs the exported wheel into clean Python images: the tests with uv, a short run with pip.
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        # Flat, with scalar keys, so that `just ci` can select the runner.
+        include:
+          - { runner: ubuntu-latest, arch: x86_64, target: wheel-test, python: "3.11" }
+          - { runner: ubuntu-latest, arch: x86_64, target: wheel-test, python: "3.14" }
+          - { runner: ubuntu-latest, arch: x86_64, target: wheel-smoke, python: "3.14" }
+          - { runner: ubuntu-24.04-arm, arch: aarch64, target: wheel-test, python: "3.11" }
+          - { runner: ubuntu-24.04-arm, arch: aarch64, target: wheel-test, python: "3.14" }
+          - { runner: ubuntu-24.04-arm, arch: aarch64, target: wheel-smoke, python: "3.14" }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel-linux-${{ matrix.arch }}
+          path: dist
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          build-args: TEST_PYTHON=${{ matrix.python }}
+          build-contexts: wheel=dist
+
+  macos:
+    # Not run by `just ci`: act has no macOS runner, so this job is only tested on GitHub.
+    runs-on: macos-15
+    env:
+      # Homebrew's flang runtime, linked into the library, is built for the runner's macOS.
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: brew install flang enzyme cmake ninja
+      - name: Build the wheel
+        run: |
+          llvm="$(brew --prefix llvm)"
+          export LLVM_VERSION="$("$llvm/bin/llvm-config" --version | cut -d. -f1)"
+          export CMAKE_ARGS="-DLLVM_BIN=$llvm/bin -DFLANG=$(brew --prefix flang)/bin/flang -DENZYME_DIR=$(brew --prefix enzyme)/lib"
+          uv build --wheel --out-dir build-dist
+      - name: Check that the libraries need only system libraries
+        run: |
+          uvx --from delocate==0.13.0 delocate-wheel --require-archs arm64 --wheel-dir dist -v build-dist/*.whl
+          uvx --from delocate==0.13.0 delocate-listdeps --all dist/*.whl
+          # delocate copies every library outside /usr/lib and /System into adbasfor/.dylibs.
+          if unzip -l dist/*.whl | grep -F .dylibs/; then exit 1; fi
+      - name: Test the wheel
+        run: |
+          uv sync --locked --no-install-project
+          uv pip install --no-deps dist/*.whl
+          rm -r adbasfor  # so that the tests import the wheel
+          .venv/bin/pytest -p no:cacheprovider
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-macos-arm64
           path: dist/*.whl

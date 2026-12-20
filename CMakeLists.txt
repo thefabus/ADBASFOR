@@ -28,6 +28,16 @@ if(NOT iso_c_binding)
 endif()
 list(GET iso_c_binding 0 iso_c_binding)
 cmake_path(GET iso_c_binding PARENT_PATH FLANG_MODULES)
+# The Fortran runtime goes into the library, so that it needs only the C library. On macOS, flang 23's
+# -static-libflangrt asks for libclang_rt.runtime_osx.a, which does not exist; link the archive itself,
+# and drop the runtime dylib the driver still adds.
+if(APPLE)
+  find_file(FLANG_RUNTIME libflang_rt.runtime.a HINTS ${flang_resources}/lib/darwin REQUIRED
+            NO_DEFAULT_PATH)
+  set(static_flang_runtime ${FLANG_RUNTIME} -Wl,-dead_strip_dylibs)
+else()
+  set(static_flang_runtime -static-libflangrt)
+endif()
 find_file(ENZYME_PLUGIN NAMES LLVMEnzyme-${LLVM_VERSION}.so LLVMEnzyme-${LLVM_VERSION}.dylib
           HINTS ${ENZYME_DIR} REQUIRED)
 
@@ -106,12 +116,11 @@ function(add_basfor_variant name)
     DEPENDS ${dir}/simplified.bc ${ENZYME_PLUGIN}
     VERBATIM)
 
-  # 4. Optimise and link the shared library, with the Fortran runtime inside, so that it needs only
-  # the C library.
+  # 4. Optimise and link the shared library, with the Fortran runtime inside.
   set(library ${dir}/BASFOR_${name}.so)
   add_custom_command(
     OUTPUT ${library}
-    COMMAND ${FLANG} -shared -O3 -static-libflangrt -o ${library} ${dir}/gradient.bc
+    COMMAND ${FLANG} -shared -O3 -o ${library} ${dir}/gradient.bc ${static_flang_runtime}
     DEPENDS ${dir}/gradient.bc
     VERBATIM)
 

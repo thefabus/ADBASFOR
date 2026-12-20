@@ -30,14 +30,14 @@ RUN apt-get update \
         > /etc/apt/sources.list.d/llvm.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-        clang-$LLVM_VERSION cmake flang-$LLVM_VERSION llvm-$LLVM_VERSION ninja-build \
+        clang-$LLVM_VERSION cmake flang-$LLVM_VERSION libclang-rt-$LLVM_VERSION-dev llvm-$LLVM_VERSION ninja-build \
     && rm -rf /var/lib/apt/lists/*
 
 
 # The release Homebrew builds for macOS, so that both platforms differentiate with the same Enzyme.
 FROM llvm AS enzyme
-ARG ENZYME_VERSION=v0.0.318
-ADD --checksum=sha256:168da68003c0b256e11a9a8eed71a8bf94a1bb2e786e45436cac6480bfda4248 \
+ARG ENZYME_VERSION=v0.0.320
+ADD --checksum=sha256:eb7f416d80963fce84af9c06118ec04d1eb69a7c758fb4b2df3c6070a09f7ba6 \
     https://github.com/EnzymeAD/Enzyme/archive/refs/tags/$ENZYME_VERSION.tar.gz /enzyme.tar.gz
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libzstd-dev llvm-$LLVM_VERSION-dev zlib1g-dev \

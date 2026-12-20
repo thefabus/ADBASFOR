@@ -32,6 +32,6 @@ docker-wheel-test *pythons="3.11 3.14":
     done
     docker build --target wheel-smoke --build-context wheel=dist .
 
-# Run the GitHub Actions workflow locally with act (https://github.com/nektos/act), on the host
+# Run the Linux x86-64 jobs of the GitHub Actions workflow locally with act (https://github.com/nektos/act), on the host
 ci:
-    act -P ubuntu-latest=catthehacker/ubuntu:act-latest --artifact-server-path /tmp/act-artifacts
+    act -P ubuntu-latest=catthehacker/ubuntu:act-latest --matrix runner:ubuntu-latest --artifact-server-path /tmp/act-artifacts
