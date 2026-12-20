@@ -4,6 +4,15 @@
 
 **AD** (automatically differentiated) **BASFOR** (the BASic FORest model). BASFOR is a process-based model of the carbon, nitrogen and water cycles of a forest stand, written in Fortran by Marcel van Oijen and David Cameron ([BASFOR 1.0](https://github.com/MarcelVanOijen/BASFOR), Centre for Ecology & Hydrology, Edinburgh). ADBASFOR compiles the original Fortran with [Enzyme](https://github.com/EnzymeAD/Enzyme), which adds its exact derivative, and wraps both as one PyTorch operation. The model code is unchanged apart from two small edits, and its output matches the original to a relative 1e-8 on x86-64.
 
+## Installation
+
+```sh
+uv add adbasfor        # in a uv project
+pip install adbasfor   # or with pip
+```
+
+Wheels exist for Linux on x86-64 and arm64 and for macOS on Apple silicon (macOS 15 or later), for Python 3.11 and later. On Linux both commands install PyTorch with CUDA support by default; for the much smaller CPU build, add `--extra-index-url https://download.pytorch.org/whl/cpu` to the pip command, or see [uv's PyTorch guide](https://docs.astral.sh/uv/guides/integration/pytorch/). The example sites and `examples/` below come from a clone of this repository.
+
 ## Usage
 
 ```python
