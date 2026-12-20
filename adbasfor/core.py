@@ -5,6 +5,9 @@ BASFOR's `max`, `min` and comparisons can turn a NaN input into finite, wrong ou
 non-finite values are rejected here rather than detected afterwards. The checks take the sizes and
 values of the inputs only, so the PyTorch and JAX front ends run them on their own arrays: shapes
 and `ndays` as soon as they are known, values on the concrete arrays.
+
+`params` may hold a batch of parameter sets, shape (batch, NPARAMS), which share the drivers; the
+model runs once per set, one after the other, as calls into the Fortran code are serial.
 """
 
 from collections.abc import Mapping
@@ -38,16 +41,25 @@ def check_finite(name: str, array: np.ndarray) -> None:
     if not bad.any():
         return
     position = tuple(int(i) for i in np.argwhere(bad)[0])
-    detail = f" ({Param(position[0]).name})" if name == "params" else ""
+    detail = f" ({Param(position[-1]).name})" if name == "params" else ""
     raise ValueError(f"{name} contains {array[position].item()} at index {position}{detail}")
 
 
 def check_shapes(shapes: Mapping[str, tuple[int, ...]]) -> None:
-    """ValueError naming the first input, of params and the drivers, whose shape BASFOR cannot take."""
-    if shapes["params"] != (NPARAMS,):
+    """ValueError naming the first input, of params and the drivers, whose shape BASFOR cannot take.
+    Params may have a batch dimension, the drivers not."""
+    params = shapes["params"]
+    if len(params) not in (1, 2) or params[-1] != NPARAMS:
         raise ValueError(
-            f"params must have shape ({NPARAMS},), one value per adbasfor.Param, got {shapes['params']}"
+            f"params must have shape ({NPARAMS},) or (batch, {NPARAMS}), one value per adbasfor.Param, "
+            f"got {params}"
         )
+    for name in DRIVERS:
+        if len(shapes[name]) == 3:
+            raise ValueError(
+                f"{name} must not have a batch dimension, got {shapes[name]}: "
+                "only params can be batched, the parameter sets share the drivers"
+            )
     weather = shapes["weather"]
     if len(weather) != 2 or weather[1] != NWEATHER:
         raise ValueError(
@@ -101,10 +113,16 @@ def _check_n_deposition(n_deposition: np.ndarray, weather: np.ndarray, ndays: in
 
 def check_values(arrays: Mapping[str, np.ndarray], ndays: int) -> None:
     """ValueError naming the first input, of params and the drivers, with a value BASFOR would get
-    wrong; the shapes must have been checked."""
+    wrong; the shapes must have been checked. The inputs may have leading batch dimensions that
+    broadcast, as in the callbacks of the JAX front end under `jax.vmap`."""
     for name in INPUTS:
         check_finite(name, arrays[name])
-    _check_n_deposition(arrays["n_deposition"], arrays["weather"], ndays)
+    n_deposition, weather = arrays["n_deposition"], arrays["weather"]
+    batch = np.broadcast_shapes(n_deposition.shape[:-2], weather.shape[:-2])
+    n_deposition = np.broadcast_to(n_deposition, (*batch, *n_deposition.shape[-2:]))
+    weather = np.broadcast_to(weather, (*batch, *weather.shape[-2:]))
+    for element in np.ndindex(batch):
+        _check_n_deposition(n_deposition[element], weather[element], ndays)
 
 
 def check_inputs(arrays: Mapping[str, np.ndarray], ndays: int | None) -> int:
@@ -151,9 +169,11 @@ def run(
     thinning: np.ndarray,
     ndays: int | None = None,
 ) -> np.ndarray:
-    """Run BASFOR; returns the output of shape (ndays, 36), columns as in `Output`.
+    """Run BASFOR; returns the output of shape (ndays, 36), columns as in `Output`, or
+    (batch, ndays, 36) for a batch of parameter sets.
 
-    - `params`: the 59 parameters in the order of `Param`, any floating dtype.
+    - `params`: the 59 parameters in the order of `Param`, any floating dtype; or a batch of
+      parameter sets, (batch, 59), which share the drivers and run one after the other.
     - `variant`: "coniferous" or "deciduous", one of `VARIANTS`.
     - `weather`: (days, 7), columns as in `Weather`; rows after `ndays` are not used.
     - `fertilisation`, `n_deposition`, `pruning`, `thinning`: (events, 3) with 0 to 100 events,
@@ -186,23 +206,26 @@ def vjp(
     """The gradient of `sum(grad_output * run(params, ...))` with respect to every input: the
     vector-Jacobian product of `run`, from BASFOR's derivative by Enzyme.
 
-    `grad_output` has the shape of the output, (ndays, 36); for the gradient of one scalar of the
-    output, it holds the derivative of that scalar with respect to each output. The other arguments
-    are those of `run`, checked in the same way; a non-finite `grad_output` raises a ValueError too.
+    `grad_output` has the shape of the output, (ndays, 36) or (batch, ndays, 36); for the gradient
+    of one scalar of the output, it holds the derivative of that scalar with respect to each output.
+    The other arguments are those of `run`, checked in the same way; a non-finite `grad_output`
+    raises a ValueError too.
 
     Returns a dict from the names of the inputs (`params`, then the drivers) to their gradients, each
     in the shape and dtype of its input, or None for an input of an integer dtype. There is no
-    gradient for `ndays`.
+    gradient for `ndays`. For a batch of parameter sets, the gradient of params has one row per set
+    and those of the drivers, which all sets share, are summed over the batch.
     """
     variant = check_variant(variant)
     arrays, ndays = _checked((params, weather, fertilisation, n_deposition, pruning, thinning), ndays)
     _check_type("grad_output", grad_output)
-    if grad_output.shape != (ndays, NOUT):
+    shape = (*arrays[0].shape[:-1], ndays, NOUT)
+    if grad_output.shape != shape:
         raise ValueError(
-            f"grad_output must have shape ({ndays}, {NOUT}), the shape of the output, got {grad_output.shape}"
+            f"grad_output must have shape {shape}, the shape of the output, got {grad_output.shape}"
         )
     check_finite("grad_output", grad_output)
-    grads = _native.backward(variant, arrays, ndays, grad_output)
+    grads = _native.backward(variant, arrays, ndays, grad_output, reduce=True)
     return {
         name: grad.astype(array.dtype, copy=False) if np.issubdtype(array.dtype, np.floating) else None
         for name, array, grad in zip(INPUTS, arrays, grads, strict=True)

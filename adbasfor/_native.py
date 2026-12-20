@@ -2,7 +2,8 @@
 
 Both take the six inputs in the sizes the Fortran code declares, in the order of `_SHAPES`:
 params padded to PARAM_SLOTS, weather to NMAXDAYS rows, each calendar to CALENDAR_ROWS rows.
-`forward` and `backward` take them in the caller's sizes, pad them and trim the gradients back.
+`forward` and `backward` take them in the caller's sizes, pad them and trim the gradients back;
+inputs with leading batch dimensions run once per batch element, one after the other.
 Nothing here checks the values: every front end validates its inputs with `adbasfor.core` first.
 
 Padding only adds what BASFOR reads as nothing: parameter slots after the last parameter, weather
@@ -119,25 +120,75 @@ def _pad(array: np.ndarray, rows: int, fill: float) -> np.ndarray:
     return padded
 
 
-def _pad_inputs(arrays: Sequence[np.ndarray]) -> list[np.ndarray]:
-    params, weather, *calendars = arrays
-    return [
-        _pad(params, PARAM_SLOTS, 0.0),
-        _pad(weather, NMAXDAYS, 0.0),
-        *(_pad(calendar, CALENDAR_ROWS, NO_EVENT) for calendar in calendars),
-    ]
+# Per input, in the order of `_SHAPES`: the dimensions of one model run and the padding that BASFOR
+# reads as nothing. Any dimensions before these are batch dimensions.
+_INPUT_NDIMS = (1, 2, 2, 2, 2, 2)
+_PADDING = ((PARAM_SLOTS, 0.0), (NMAXDAYS, 0.0), *((CALENDAR_ROWS, NO_EVENT),) * len(CALENDARS))
+
+
+def _split(array: np.ndarray, ndim: int) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """The batch dimensions of `array` and those of one model run."""
+    return array.shape[: array.ndim - ndim], array.shape[array.ndim - ndim :]
+
+
+def _batch_shape(arrays: Sequence[np.ndarray], ndims: Sequence[int]) -> tuple[int, ...]:
+    return np.broadcast_shapes(*(_split(a, ndim)[0] for a, ndim in zip(arrays, ndims, strict=True)))
+
+
+def _run_inputs(arrays: Sequence[np.ndarray], batch: tuple[int, ...]):
+    """A function from an index of `batch` to the six inputs of that run, padded to the Fortran
+    sizes. Batch dimensions broadcast; an input that is the same for every run is padded once."""
+    shared, batched = [], []
+    for array, ndim, (rows, fill) in zip(arrays, _INPUT_NDIMS, _PADDING, strict=True):
+        lead, run = _split(array, ndim)
+        same = all(size == 1 for size in lead)
+        shared.append(_pad(array.reshape(run), rows, fill) if same else None)
+        batched.append(None if same else np.broadcast_to(array, (*batch, *run)))
+
+    def inputs(index: tuple[int, ...]) -> list[np.ndarray]:
+        return [
+            padded if padded is not None else _pad(array[index], rows, fill)
+            for padded, array, (rows, fill) in zip(shared, batched, _PADDING, strict=True)
+        ]
+
+    return inputs
 
 
 def forward(variant: Variant, arrays: Sequence[np.ndarray], ndays: int) -> np.ndarray:
     """Run the model on params and the drivers (in the order of DRIVERS) in the caller's sizes;
-    returns the float64 output of shape (ndays, NOUT)."""
-    return call_BASFOR_C(*_pad_inputs(arrays), ndays=ndays, variant=variant)
+    returns the float64 output of shape (*batch, ndays, NOUT).
+
+    Each input may have batch dimensions before those of one run; they broadcast against each
+    other to `batch`, and the model runs once per batch element, one after the other.
+    """
+    batch = _batch_shape(arrays, _INPUT_NDIMS)
+    output = np.empty((*batch, ndays, NOUT))
+    inputs = _run_inputs(arrays, batch)
+    for index in np.ndindex(batch):
+        output[index] = call_BASFOR_C(*inputs(index), ndays=ndays, variant=variant)
+    return output
 
 
 def backward(
-    variant: Variant, arrays: Sequence[np.ndarray], ndays: int, grad_output: np.ndarray
+    variant: Variant, arrays: Sequence[np.ndarray], ndays: int, grad_output: np.ndarray, *, reduce: bool
 ) -> tuple[np.ndarray, ...]:
     """Gradients of sum(grad_output * output) with respect to the inputs of `forward`, as float64
-    arrays in the caller's sizes."""
-    grads = call_dBASFOR_C(*_pad_inputs(arrays), ndays=ndays, y=grad_output, variant=variant)
-    return tuple(np.ascontiguousarray(grad[: len(array)]) for grad, array in zip(grads, arrays, strict=True))
+    arrays; `grad_output` has shape (*batch, ndays, NOUT), its batch dimensions broadcast too.
+
+    With `reduce`, each gradient has the shape of its input, summed over the batch dimensions the
+    input was broadcast along: the gradient of an input shared by all runs is the sum over the
+    runs. Without, each has the batch dimensions of all inputs, one gradient per run.
+    """
+    batch = _batch_shape([*arrays, grad_output], (*_INPUT_NDIMS, 2))
+    shapes = [_split(a, ndim) for a, ndim in zip(arrays, _INPUT_NDIMS, strict=True)]
+    grads = [np.zeros(lead + run if reduce else batch + run) for lead, run in shapes]
+    grad_output = np.broadcast_to(grad_output, (*batch, ndays, NOUT))
+    inputs = _run_inputs(arrays, batch)
+    for index in np.ndindex(batch):
+        run_grads = call_dBASFOR_C(*inputs(index), ndays=ndays, y=grad_output[index], variant=variant)
+        for grad, run_grad, (lead, run) in zip(grads, run_grads, shapes, strict=True):
+            # The index of this run in the gradient; dimensions of size 1 were broadcast.
+            target = index[len(index) - len(lead) :] if reduce else index
+            target = tuple(0 if size == 1 else i for i, size in zip(target, grad.shape, strict=False))
+            grad[target] += run_grad[: run[0]]
+    return tuple(grads)

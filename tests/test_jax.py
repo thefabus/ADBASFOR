@@ -1,6 +1,7 @@
 """The JAX function under jit, grad and vmap, in float32 and float64, against the NumPy interface."""
 
 import math
+from functools import partial
 
 import numpy as np
 import pytest
@@ -23,7 +24,8 @@ def drivers(arrays) -> dict[str, np.ndarray]:
 
 
 def mean_gpp(params, drivers, **options):
-    return run(params, variant="coniferous", **drivers, **options)[:, GPP].mean()
+    """The mean GPP over the days, per parameter set for a batch."""
+    return run(params, variant="coniferous", **drivers, **options)[..., GPP].mean(axis=-1)
 
 
 def gpp_weights(ndays: int) -> np.ndarray:
@@ -31,6 +33,12 @@ def gpp_weights(ndays: int) -> np.ndarray:
     weights = np.zeros((ndays, len(Output)))
     weights[:, GPP] = 1 / ndays
     return weights
+
+
+def batch_gpp_vjp(param_sets, drivers, ndays: int) -> dict[str, np.ndarray]:
+    """`adbasfor.vjp` of the mean GPP of each parameter set, summed over the batch."""
+    weights = np.stack([gpp_weights(ndays)] * len(param_sets))
+    return adbasfor.vjp(param_sets, weights, variant="coniferous", **drivers, ndays=ndays)
 
 
 def test_x64_is_enabled():
@@ -145,3 +153,40 @@ def test_non_finite_incoming_gradient(arrays, drivers):
     message = r"the incoming gradient of the output contains inf at index \(17, 31\)"
     with pytest.raises(jax.errors.JaxRuntimeError, match=message):
         jax.grad(loss)(arrays["params"])
+
+
+def test_a_batch_of_parameter_sets(param_sets, drivers):
+    """Explicit batch, vmap and single runs agree to the bit, in output and parameter gradient."""
+    explicit = run(param_sets, variant="coniferous", **drivers, ndays=100)
+    vmapped = jax.vmap(lambda params: run(params, variant="coniferous", **drivers, ndays=100))(param_sets)
+    singles = [run(params, variant="coniferous", **drivers, ndays=100) for params in param_sets]
+    assert explicit.shape == (3, 100, len(Output))
+    np.testing.assert_array_equal(explicit, vmapped)
+    np.testing.assert_array_equal(explicit, np.stack(singles))
+    grad = jax.jit(jax.grad(lambda params: mean_gpp(params, drivers, ndays=100).sum()))(param_sets)
+    grads = jax.jit(jax.vmap(jax.grad(partial(mean_gpp, ndays=100)), in_axes=(0, None)))
+    np.testing.assert_array_equal(grad, grads(param_sets, drivers))
+    expected = batch_gpp_vjp(param_sets, drivers, 100)
+    np.testing.assert_array_equal(grad, expected["params"])
+
+
+def test_gradient_of_a_shared_driver_sums_over_the_batch(param_sets, drivers):
+    def loss(weather):
+        return mean_gpp(param_sets, {**drivers, "weather": weather}, ndays=100).sum()
+
+    expected = batch_gpp_vjp(param_sets, drivers, 100)
+    np.testing.assert_allclose(jax.grad(loss)(drivers["weather"]), expected["weather"], rtol=1e-12, atol=0)
+
+
+def test_vmap_over_a_driver_and_over_a_batch(arrays, param_sets, drivers):
+    """Each callback gets the batch of every vmap at once; drivers may be batched by vmap too."""
+    weather = np.stack([drivers["weather"], drivers["weather"] * 1.01])
+
+    def batch_run(params, weather):
+        return run(params, variant="coniferous", **{**drivers, "weather": weather}, ndays=50)
+
+    outputs = jax.jit(jax.vmap(batch_run, in_axes=(None, 0)))(param_sets, weather)
+    assert outputs.shape == (2, 3, 50, len(Output))
+    for w, output in zip(weather, outputs, strict=True):
+        for params, single in zip(param_sets, output, strict=True):
+            np.testing.assert_array_equal(single, batch_run(params, w))

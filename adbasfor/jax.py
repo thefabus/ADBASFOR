@@ -2,8 +2,10 @@
 
 `run` is a plain function, as JAX code is: it composes with `jax.jit`, `jax.grad`,
 `jax.value_and_grad` and `jax.vmap`. It is a `jax.custom_vjp` whose forward and backward call the
-NumPy core through `jax.pure_callback`, so the model runs on the CPU, outside XLA: `jax.vmap` runs
-it once per batch element (`vmap_method="sequential"`), and nothing can be fused into it.
+NumPy core through `jax.pure_callback`, so the model runs on the CPU, outside XLA, and nothing can be
+fused into it. Under `jax.vmap`, over params or the drivers, one callback gets the whole batch
+(`vmap_method="expand_dims"`) and runs the model once per batch element, one after the other; a
+batch of parameter sets, params of shape (batch, 59), is the same `jax.vmap` over params.
 
 `variant` and `ndays` choose the computation, not values in it: they are Python values, fixed when
 a function is traced. Under `jax.jit`, close over them or mark them static.
@@ -27,7 +29,7 @@ import numpy as np
 
 from adbasfor import _native
 from adbasfor.core import INPUTS, check_dtype, check_finite, check_ndays, check_shapes, check_values
-from adbasfor.schema import NOUT, Variant, check_variant
+from adbasfor.schema import DRIVERS, NOUT, Variant, check_variant
 
 __all__ = ["run"]
 
@@ -61,7 +63,9 @@ def _backward_host(variant: Variant, ndays: int, grad_output: np.ndarray, *array
     grad_output = np.asarray(grad_output)
     check_finite("the incoming gradient of the output", grad_output)
     arrays = [np.asarray(x) for x in arrays]
-    grads = _native.backward(variant, arrays, ndays, grad_output)
+    # One gradient per batch element, also for inputs without a batch dimension: the batching
+    # rule of pure_callback expects every result batched, and vmap sums them itself.
+    grads = _native.backward(variant, arrays, ndays, grad_output, reduce=False)
     return [grad.astype(x.dtype) for grad, x in zip(grads, arrays, strict=True) if _floating(x)]
 
 
@@ -72,7 +76,7 @@ def _floating(x) -> bool:
 def _forward(variant: Variant, ndays: int, arrays: tuple[jax.Array, ...]) -> jax.Array:
     result = jax.ShapeDtypeStruct((ndays, NOUT), arrays[0].dtype)
     callback = partial(_forward_host, variant, ndays)
-    return jax.pure_callback(callback, result, *arrays, vmap_method="sequential")
+    return jax.pure_callback(callback, result, *arrays, vmap_method="expand_dims")
 
 
 @partial(jax.custom_vjp, nondiff_argnums=(0, 1))
@@ -87,7 +91,7 @@ def _basfor_fwd(variant, ndays, *arrays):
 def _basfor_bwd(variant, ndays, arrays, grad_output):
     results = [jax.ShapeDtypeStruct(x.shape, x.dtype) for x in arrays if _floating(x)]
     callback = partial(_backward_host, variant, ndays)
-    grads = iter(jax.pure_callback(callback, results, grad_output, *arrays, vmap_method="sequential"))
+    grads = iter(jax.pure_callback(callback, results, grad_output, *arrays, vmap_method="expand_dims"))
     return tuple(next(grads) if _floating(x) else None for x in arrays)  # None: no gradient
 
 
@@ -106,7 +110,8 @@ def run(
     ndays: int | None = None,
 ) -> jax.Array:
     """Run BASFOR; returns the output of shape (ndays, 36), columns as in `Output`, differentiable
-    with respect to params and every floating driver.
+    with respect to params and every floating driver. Params of shape (batch, 59), a batch of
+    parameter sets that share the drivers, give (batch, ndays, 36), as `jax.vmap` over params does.
 
     The arguments are those of `adbasfor.run`, as JAX or NumPy arrays; `variant` and `ndays` are
     static (Python values). The model computes in float64, as BASFOR does, and returns the dtype
@@ -125,4 +130,7 @@ def run(
     ndays = check_ndays(ndays, arrays[1].shape[0])
     if (concrete := _concrete(arrays)) is not None:
         check_values(dict(zip(INPUTS, concrete, strict=True)), ndays)
+    if arrays[0].ndim == 2:
+        unbatched = (None,) * len(DRIVERS)
+        return jax.vmap(partial(_basfor, variant, ndays), in_axes=(0, *unbatched))(*arrays)
     return _basfor(variant, ndays, *arrays)

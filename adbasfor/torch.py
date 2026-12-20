@@ -38,7 +38,7 @@ def _backward(variant: Variant, ctx, grad_output: torch.Tensor):
     grad_output = grad_output.detach().cpu().numpy()
     check_finite("the incoming gradient of the output", grad_output)
     arrays = [t.detach().numpy() for t in ctx.saved_tensors]
-    grads = _native.backward(variant, arrays, ctx.ndays, grad_output)
+    grads = _native.backward(variant, arrays, ctx.ndays, grad_output, reduce=True)
     return (*(torch.from_numpy(g) for g in grads), None)  # no gradient for ndays
 
 
@@ -61,7 +61,8 @@ def _register(variant: Variant) -> torch.library.CustomOpDef:
     return op
 
 
-# Run BASFOR for `ndays` days on float64 CPU tensors of checked inputs; returns (ndays, NOUT).
+# Run BASFOR for `ndays` days on float64 CPU tensors of checked inputs; returns (ndays, NOUT), or
+# (batch, ndays, NOUT) for params of shape (batch, NPARAMS).
 OPS: dict[Variant, torch.library.CustomOpDef] = {variant: _register(variant) for variant in VARIANTS}
 
 
@@ -73,9 +74,11 @@ def _check_tensor(name: str, tensor) -> None:
 
 
 class ADBASFOR(nn.Module):
-    """BASFOR as a module: `model(params, **drivers)` returns the output of shape (ndays, 36).
+    """BASFOR as a module: `model(params, **drivers)` returns the output of shape (ndays, 36), or
+    (batch, ndays, 36) for a batch of parameter sets.
 
-    - `params`: the 59 parameters in the order of `Param`, any floating dtype.
+    - `params`: the 59 parameters in the order of `Param`, any floating dtype; or a batch of
+      parameter sets, (batch, 59), which share the drivers and run one after the other.
     - `weather`: (days, 7), columns as in `Weather`; rows after `ndays` are not used.
     - `fertilisation`, `n_deposition`, `pruning`, `thinning`: (events, 3) with 0 to 100 events,
       columns as in `Event`. Integer tensors are fine. BASFOR interpolates `n_deposition`
@@ -84,8 +87,8 @@ class ADBASFOR(nn.Module):
 
     The model computes in float64, as BASFOR does. The output has the dtype and device of
     `params`; gradients flow to every tensor input in its own shape, dtype and device, but not to
-    `ndays`. Inputs on another device than the CPU are copied to the CPU and back, through
-    autograd.
+    `ndays`; for a batch, the gradients of the drivers sum over it. Inputs on another device than
+    the CPU are copied to the CPU and back, through autograd.
 
     Wrong shapes, `ndays` out of range and non-finite values (NaN, inf) in any input or in the
     incoming gradient raise a ValueError naming the argument; wrong types a TypeError. The output

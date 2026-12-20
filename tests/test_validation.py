@@ -49,11 +49,12 @@ def raises(message: str):
 
 
 EXPECTED_SHAPES = {
-    "params": "(59,), one value per adbasfor.Param",
+    "params": "(59,) or (batch, 59), one value per adbasfor.Param",
     "weather": "(days, 7), one column per adbasfor.Weather",
     **{name: "(events, 3) with at most 100 events" for name in CALENDARS},
 }
-WRONG_SHAPES = [("params", (59, 1)), ("weather", (400, 6)), ("weather", (2800,))]
+WRONG_SHAPES = [("params", (59, 1)), ("params", (2, 60)), ("params", (1, 2, 59)), ("params", ())]
+WRONG_SHAPES += [("weather", (400, 6)), ("weather", (2800,))]
 WRONG_SHAPES += [(name, shape) for name in CALENDARS for shape in [(5, 2), (15,)]]
 
 
@@ -67,7 +68,29 @@ def test_wrong_shape(run, arrays, name, shape):
 @pytest.mark.parametrize("count", [53, 60, 100])
 def test_wrong_number_of_params(run, arrays, count):
     arrays["params"] = np.ones(count)
-    with raises(f"params must have shape (59,), one value per adbasfor.Param, got ({count},)"):
+    with raises(f"params must have shape (59,) or (batch, 59), one value per adbasfor.Param, got ({count},)"):
+        run(arrays)
+
+
+@pytest.mark.parametrize("name", ["weather", *CALENDARS])
+def test_drivers_cannot_be_batched(run, arrays, param_sets, name):
+    arrays["params"] = param_sets
+    arrays[name] = np.stack([arrays[name]] * 3)
+    shape = arrays[name].shape
+    with raises(f"{name} must not have a batch dimension, got {shape}: only params can be batched"):
+        run(arrays)
+
+
+def test_empty_batch(run, arrays):
+    """No parameter sets, no runs: an empty output, as for any empty batch in NumPy."""
+    arrays["params"] = np.empty((0, len(Param)))
+    assert run(arrays, ndays=100).shape == (0, 100, len(Output))
+
+
+def test_non_finite_value_in_a_batch_of_params(run, arrays, param_sets):
+    param_sets[2, Param.LUEMAX] = math.nan
+    arrays["params"] = param_sets
+    with raises(f"params contains nan at index (2, {int(Param.LUEMAX)}) (LUEMAX)"):
         run(arrays)
 
 
@@ -149,6 +172,12 @@ def test_non_finite_grad_output(arrays, value):
 def test_grad_output_must_have_the_shape_of_the_output(arrays):
     with raises("grad_output must have shape (100, 36), the shape of the output, got (400, 36)"):
         adbasfor.vjp(grad_output=np.ones((400, 36)), **arrays, variant="coniferous", ndays=100)
+
+
+def test_grad_output_must_have_the_batch_of_the_output(arrays, param_sets):
+    arrays["params"] = param_sets
+    with raises("grad_output must have shape (3, 100, 36), the shape of the output, got (100, 36)"):
+        adbasfor.vjp(grad_output=np.ones((100, 36)), **arrays, variant="coniferous", ndays=100)
 
 
 def test_output_is_not_checked(run, arrays):

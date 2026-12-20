@@ -168,3 +168,36 @@ def test_non_finite_incoming_gradient(model, inputs, value):
     message = f"the incoming gradient of the output contains {value} at index {position}"
     with pytest.raises(ValueError, match=re.escape(message)):
         (output * weights).sum().backward()
+
+
+def test_a_batch_of_parameter_sets(model, inputs, param_sets):
+    """Each parameter set as on its own; the gradient of a shared driver sums over the batch."""
+    inputs.pop("params")
+    weights = torch.from_numpy(np.random.default_rng(0).normal(size=(len(param_sets), 100, len(Output))))
+
+    def run(params, weights):
+        params = params.clone().requires_grad_()
+        weather = inputs["weather"].clone().requires_grad_()
+        output = model(params, **{**inputs, "weather": weather}, ndays=100)
+        (output * weights).sum().backward()
+        return output.detach(), params.grad, weather.grad
+
+    output, params_grad, weather_grad = run(torch.from_numpy(param_sets), weights)
+    singles = [run(*pair) for pair in zip(torch.from_numpy(param_sets), weights, strict=True)]
+    assert output.shape == (3, 100, len(Output))
+    torch.testing.assert_close(output, torch.stack([single[0] for single in singles]), rtol=0, atol=0)
+    torch.testing.assert_close(params_grad, torch.stack([single[1] for single in singles]), rtol=0, atol=0)
+    weather_sum = singles[0][2] + singles[1][2] + singles[2][2]
+    torch.testing.assert_close(weather_grad, weather_sum, rtol=0, atol=0)
+
+
+def test_gradcheck_of_a_batch(model, inputs, param_sets):
+    """Autograd against finite differences, in relative changes of the parameters."""
+    inputs.pop("params")
+    params = torch.from_numpy(param_sets[:2])
+
+    def gpp(scale):
+        return model(params * scale, **inputs, ndays=30)[..., Output.GPP_gCm2d]
+
+    scale = torch.ones_like(params, requires_grad=True)
+    assert torch.autograd.gradcheck(gpp, scale, eps=1e-6, atol=1e-8, rtol=1e-4)

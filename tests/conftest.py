@@ -64,3 +64,9 @@ def arrays() -> dict[str, np.ndarray]:
     """Fresh float64 arrays of the first SHORT_DAYS days of CONIFEROUS-1: `adbasfor.run(**arrays, ...)`."""
     inputs = site_run("CONIFEROUS-1").inputs
     return {name: x[:SHORT_DAYS].copy() if name == "weather" else x.copy() for name, x in inputs.items()}
+
+
+@pytest.fixture
+def param_sets(arrays) -> np.ndarray:
+    """A batch of three parameter sets of CONIFEROUS-1, shape (3, 59), for the drivers in `arrays`."""
+    return np.stack([arrays["params"] * scale for scale in (1.0, 1.05, 0.95)])

@@ -54,6 +54,8 @@ jax.grad(mean_gpp)(site.params)[Param.LUEMAX]  # d mean(GPP) / d LUEMAX
 
 `model(params, *, weather, fertilisation, n_deposition, pruning, thinning, ndays=None)` takes the 59 parameters, daily weather of shape (days, 7) and four event calendars of shape (events, 3); `site.drivers` holds those of an example site as NumPy arrays. Both variants of BASFOR are built, coniferous and deciduous. Gradients flow to every tensor input in any floating dtype, so the parameters can also come from a neural network, and invalid inputs raise a `ValueError` that names the argument. Without a framework, `adbasfor.run` and `adbasfor.vjp` (the vector-Jacobian product) do the same on NumPy arrays, for SciPy's optimisers, for example.
 
+All three take a batch of parameter sets too, `params` of shape (batch, 59), and return (batch, days, 36); the sets share the drivers, and the model runs them one after the other, also under `jax.vmap`. Runs are serial within a process, since BASFOR keeps its state in Fortran module variables; for parallel runs use separate processes (for example `concurrent.futures.ProcessPoolExecutor`), each of which loads its own copy of the model.
+
 With gradients, calibration is ordinary PyTorch. `examples/calibration.py` holds the original Bayesian calibration problem (53 parameters, data, likelihood and prior); run from `examples/`, this finds its most probable parameters:
 
 ```python
