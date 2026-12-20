@@ -1,7 +1,10 @@
 """The calibration example against the original R implementation."""
 
 import pytest
-from calibration import Calibration
+
+# The example calibrates through the torch front end.
+pytest.importorskip("torch")
+from calibration import Calibration  # noqa: E402
 
 # logPrior0 and logL0 of the original calibration, at the prior mode. CONIFEROUS-1: printed by
 # basfor/BC/BC_BASFOR_MCMC_init_CONIFEROUS-1.R. DECIDUOUS-1: printed by sourcing

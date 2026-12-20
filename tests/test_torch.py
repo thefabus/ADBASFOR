@@ -5,12 +5,13 @@ import re
 
 import numpy as np
 import pytest
-import torch
 from conftest import SHORT_DAYS
-from torch import nn
 
 from adbasfor import Output, Param
-from adbasfor.torch import ADBASFOR
+
+torch = pytest.importorskip("torch")
+nn = torch.nn
+from adbasfor.torch import ADBASFOR  # noqa: E402
 
 
 @pytest.fixture

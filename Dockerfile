@@ -100,17 +100,22 @@ COPY --from=test /dist /
 
 
 # The wheel resolved afresh, as a user gets it, into a Python without compilers, R or gfortran;
-# the reference tests skip.
+# the reference tests skip. Run twice: without extras, where the torch and jax tests skip, then
+# with both.
 FROM python-$TEST_PYTHON AS wheel-test
 COPY --from=uv /uv /usr/local/bin/
 COPY --from=wheel / /dist
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --system --torch-backend cpu "$(echo /dist/*.whl)[torch,jax]" pytest polars
+    uv pip install --system "$(echo /dist/*.whl)" pytest polars
 WORKDIR /app
 COPY pyproject.toml ./
 COPY basfor basfor
 COPY examples examples
 COPY tests tests
+RUN python -c "import importlib.util as u; assert not any(u.find_spec(m) for m in ('torch', 'jax')), 'extras installed'" \
+    && pytest -p no:cacheprovider -rs
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system --torch-backend cpu "$(echo /dist/*.whl)[torch,jax]"
 RUN pytest -p no:cacheprovider
 
 

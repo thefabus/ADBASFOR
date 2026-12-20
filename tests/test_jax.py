@@ -2,15 +2,16 @@
 
 import math
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
 from conftest import SHORT_DAYS
 
 import adbasfor
 from adbasfor import Output, Param
-from adbasfor.jax import run
+
+jax = pytest.importorskip("jax")
+jnp = jax.numpy
+from adbasfor.jax import run  # noqa: E402
 
 GPP = Output.GPP_gCm2d
 

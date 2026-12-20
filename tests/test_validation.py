@@ -6,12 +6,9 @@ import re
 
 import numpy as np
 import pytest
-import torch
 
 import adbasfor
-import adbasfor.jax
 from adbasfor import Event, Output, Param, Weather
-from adbasfor.torch import ADBASFOR
 
 
 def run_numpy(arrays, ndays=None):
@@ -19,11 +16,17 @@ def run_numpy(arrays, ndays=None):
 
 
 def run_torch(arrays, ndays=None):
+    import torch
+
+    from adbasfor.torch import ADBASFOR
+
     tensors = {name: torch.from_numpy(x) for name, x in arrays.items()}
     return ADBASFOR("coniferous")(**tensors, ndays=ndays).numpy()
 
 
 def run_jax(arrays, ndays=None):
+    import adbasfor.jax
+
     return np.asarray(adbasfor.jax.run(**arrays, variant="coniferous", ndays=ndays))
 
 
@@ -33,6 +36,8 @@ FRONT_ENDS = {"numpy": run_numpy, "torch": run_torch, "jax": run_jax}
 @pytest.fixture(params=FRONT_ENDS)
 def run(request):
     """`run(arrays, ndays=None)` runs the model on NumPy arrays through each front end in turn."""
+    if request.param != "numpy":
+        pytest.importorskip(request.param)
     return FRONT_ENDS[request.param]
 
 
