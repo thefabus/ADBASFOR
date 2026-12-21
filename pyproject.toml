@@ -40,7 +40,7 @@ Issues = "https://github.com/thefabus/ADBASFOR/issues"
 [dependency-groups]
 # The examples: the calibration problem is written in PyTorch.
 demo = ["matplotlib>=3.9", "polars>=1.0", "scipy>=1.13", "torch>=2.4"]
-dev = [{ include-group = "demo" }, "jax>=0.4.35", "pytest>=8", "rust-just"]
+dev = [{ include-group = "demo" }, "jax>=0.4.35", "pytest>=8", "pytest-xdist>=3.6", "rust-just"]
 
 [tool.scikit-build]
 cmake.version = ">=3.22"

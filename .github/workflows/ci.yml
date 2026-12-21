@@ -43,8 +43,9 @@ jobs:
           target: wheel
           outputs: type=local,dest=dist
           # Caches every stage, so that LLVM and Enzyme are only built when their pins change.
+          # Only pushes to master write the cache; pull requests and releases read it.
           cache-from: type=gha,scope=linux-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=linux-${{ matrix.arch }}
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,mode=max,scope=linux-{0}', matrix.arch) || '' }}
       - uses: actions/upload-artifact@v4
         with:
           name: wheel-linux-${{ matrix.arch }}
@@ -56,12 +57,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Flat, with scalar keys, so that `just ci` can select the runner.
+        # Flat, with scalar keys, so that `just ci` can select the runner. The oldest Python is
+        # tested on one architecture only: whether the code runs on it does not depend on the CPU.
         include:
           - { runner: ubuntu-latest, arch: x86_64, target: wheel-test, python: "3.11" }
           - { runner: ubuntu-latest, arch: x86_64, target: wheel-test, python: "3.14" }
           - { runner: ubuntu-latest, arch: x86_64, target: wheel-smoke, python: "3.14" }
-          - { runner: ubuntu-24.04-arm, arch: aarch64, target: wheel-test, python: "3.11" }
           - { runner: ubuntu-24.04-arm, arch: aarch64, target: wheel-test, python: "3.14" }
           - { runner: ubuntu-24.04-arm, arch: aarch64, target: wheel-smoke, python: "3.14" }
     runs-on: ${{ matrix.runner }}
@@ -108,7 +109,7 @@ jobs:
           uv sync --locked --no-install-project
           uv pip install --no-deps dist/*.whl
           rm -r adbasfor  # so that the tests import the wheel
-          .venv/bin/pytest -p no:cacheprovider
+          .venv/bin/pytest -p no:cacheprovider -n auto
       - uses: actions/upload-artifact@v4
         with:
           name: wheel-macos-arm64
