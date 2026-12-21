@@ -1,11 +1,10 @@
 name: Release
 
-# Publishing a GitHub Release uploads its wheels to PyPI; starting the workflow by hand uploads
-# them to TestPyPI. Both use trusted publishing, so no token is stored.
+# Publishing a GitHub Release uploads its wheels to PyPI, with trusted publishing, so no token is
+# stored; the pypi environment waits for approval.
 on:
   release:
     types: [published]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,38 +16,34 @@ jobs:
 
   publish:
     needs: ci
-    runs-on: ubuntu-latest
-    environment: ${{ github.event_name == 'release' && 'pypi' || 'testpypi' }}
+    runs-on: ubuntu-26.04
+    environment: pypi
     permissions:
       id-token: write  # for trusted publishing
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: wheel-*
           path: dist
           merge-multiple: true
       - name: Check that the release tag names the package version
-        if: github.event_name == 'release'
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           version="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
           test "$TAG" = "v$version" || { echo "tag $TAG does not match version $version"; exit 1; }
       - run: ls -l dist
-      - uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          repository-url: ${{ github.event_name == 'release' && 'https://upload.pypi.org/legacy/' || 'https://test.pypi.org/legacy/' }}
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
 
   attach:
     # Also offers the published wheels on the GitHub release page.
     needs: publish
-    if: github.event_name == 'release'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: wheel-*
           path: dist

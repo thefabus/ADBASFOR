@@ -27,14 +27,13 @@ docker-wheel:
 docker-windows-wheel:
     docker build --target windows-wheel --output dist .
 
-# Install the wheel in dist/ into clean Python images: the tests with uv, then a short run with pip
+# Install the wheel in dist/ into clean Python images and run the tests there
 docker-wheel-test *pythons="3.11 3.14":
     #!/usr/bin/env bash
     set -euo pipefail
     for python in {{pythons}}; do
         docker build --target wheel-test --build-arg TEST_PYTHON=$python --build-context wheel=dist .
     done
-    docker build --target wheel-smoke --build-context wheel=dist .
 
 # Reproduce docs/benchmark.png and the numbers in docs/benchmark.md (about 20 minutes)
 benchmark: build
@@ -47,4 +46,4 @@ docker-benchmark:
 
 # Run the Linux x86-64 jobs of the GitHub Actions workflow locally with act (https://github.com/nektos/act), on the host
 ci:
-    act -P ubuntu-latest=catthehacker/ubuntu:act-latest --matrix runner:ubuntu-latest --artifact-server-path /tmp/act-artifacts
+    act -P ubuntu-26.04=catthehacker/ubuntu:act-latest --matrix runner:ubuntu-26.04 --artifact-server-path /tmp/act-artifacts

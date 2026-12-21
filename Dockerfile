@@ -4,7 +4,7 @@
 #         └─ toolchain ─┬─ build     compiles the wheel and repairs it to a manylinux tag
 #                       └─ dev ─ test  adds gfortran and R, runs the tests
 #                                 └─ wheel   only the tested wheel, for `--output`
-#   wheel-test, wheel-smoke    the wheel in a clean Python, with uv and pytest or with plain pip;
+#   wheel-test                 the wheel in a clean Python: a short run, then the tests;
 #                              `--build-context wheel=dist` tests an exported wheel instead
 #   toolchain ─ windows-build ─ windows-wheel   cross-compiles the Windows wheel; it is tested on
 #                                                Windows, in CI
@@ -12,7 +12,7 @@
 # The LLVM major version of flang, clang, opt and the Enzyme plugin; CMakeLists.txt reads it from the
 # environment, so this is the only place it is set for Linux.
 ARG LLVM_VERSION=23
-# The Python of wheel-test and wheel-smoke, one of the python-* stages.
+# The Python of wheel-test, one of the python-* stages.
 ARG TEST_PYTHON=3.14
 
 FROM ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 AS uv
@@ -141,68 +141,34 @@ FROM scratch AS windows-wheel
 COPY --from=windows-build /dist /
 
 
-# The wheel resolved afresh, as a user gets it, into a Python without compilers, R or gfortran;
-# the reference tests skip. Run twice: without extras, where the torch and jax tests skip, then
-# with both.
+# The wheel resolved afresh, as a user gets it, into a Python without compilers, R or gfortran.
+# First with plain pip and only its declared dependencies, for a short run; then with pytest, where
+# the torch and jax tests skip; then with both extras. The reference tests skip throughout.
 FROM python-$TEST_PYTHON AS wheel-test
 COPY --from=uv /uv /usr/local/bin/
 COPY --from=wheel / /dist
-RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --system "$(echo /dist/*.whl)" pytest pytest-xdist polars
 WORKDIR /app
 COPY pyproject.toml ./
 COPY basfor basfor
 COPY examples examples
 COPY tests tests
+RUN pip install --no-cache-dir --root-user-action ignore "$(echo /dist/*.whl)"
+RUN <<EOF python
+from pathlib import Path
+
+import numpy as np
+from adbasfor import Output, run
+from adbasfor.sites import load_site
+
+site = load_site("CONIFEROUS-1", Path("basfor"))
+output = run(site.params, variant=site.variant, **site.drivers)
+assert np.isfinite(output).all() and output[:, Output.GPP_gCm2d].mean() > 0
+print(f"mean GPP {output[:, Output.GPP_gCm2d].mean():.3f} g/m2/d")
+EOF
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system pytest pytest-xdist polars
 RUN python -c "import importlib.util as u; assert not any(u.find_spec(m) for m in ('torch', 'jax')), 'extras installed'" \
     && pytest -p no:cacheprovider -n auto -rs
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --system --torch-backend cpu "$(echo /dist/*.whl)[torch,jax]"
 RUN pytest -p no:cacheprovider -n auto
-
-
-# Plain pip: the torch extra from the CPU index (a later version on PyPI would also do, but is larger),
-# then the jax extra.
-FROM python-$TEST_PYTHON AS wheel-smoke
-COPY --from=wheel / /dist
-RUN pip install --no-cache-dir --root-user-action ignore \
-    --extra-index-url https://download.pytorch.org/whl/cpu "$(echo /dist/*.whl)[torch]"
-WORKDIR /app
-COPY basfor/data basfor/data
-COPY basfor/parameters basfor/parameters
-COPY basfor/weather basfor/weather
-RUN <<EOF python
-from pathlib import Path
-
-import torch
-from adbasfor import Output, Param
-from adbasfor.sites import load_site
-from adbasfor.torch import run
-
-site = load_site("CONIFEROUS-1", Path("basfor"))
-params = torch.from_numpy(site.params).requires_grad_()
-drivers = {name: torch.from_numpy(x) for name, x in {**site.drivers, "weather": site.drivers["weather"][:400]}.items()}
-output = run(params, variant=site.variant, **drivers)
-output[:, Output.GPP_gCm2d].mean().backward()
-assert torch.isfinite(output).all() and torch.isfinite(params.grad).all()
-assert params.grad[Param.LUEMAX] > 0, "more light use efficiency must raise GPP"
-print(f"mean GPP {output[:, Output.GPP_gCm2d].mean():.3f} g/m2/d, d/dLUEMAX {params.grad[Param.LUEMAX]:.1f}")
-EOF
-# The jax extra on its own, as a second install; JAX computes in float32 unless told otherwise.
-RUN pip install --no-cache-dir --root-user-action ignore "$(echo /dist/*.whl)[jax]"
-RUN <<EOF python
-from pathlib import Path
-
-import jax
-from adbasfor import Output, Param
-from adbasfor.jax import run
-from adbasfor.sites import load_site
-
-jax.config.update("jax_enable_x64", True)
-site = load_site("CONIFEROUS-1", Path("basfor"))
-drivers = {**site.drivers, "weather": site.drivers["weather"][:400]}
-mean_gpp = jax.jit(lambda params: run(params, variant=site.variant, **drivers)[:, Output.GPP_gCm2d].mean())
-gradient = jax.grad(mean_gpp)(site.params)
-assert gradient[Param.LUEMAX] > 0, "more light use efficiency must raise GPP"
-print(f"JAX: mean GPP {mean_gpp(site.params):.3f} g/m2/d, d/dLUEMAX {gradient[Param.LUEMAX]:.1f}")
-EOF
