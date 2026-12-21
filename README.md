@@ -22,7 +22,7 @@ pip install "adbasfor[jax]"
 pip install "adbasfor[torch,jax]"
 ```
 
-Without an extra, `adbasfor` installs only NumPy and cffi and runs on NumPy arrays. Wheels exist for Linux on x86-64 and arm64 and for macOS on Apple silicon (macOS 15 or later), for Python 3.11 and later. On Linux the `torch` extra installs PyTorch with CUDA support by default; for the much smaller CPU build, add `--extra-index-url https://download.pytorch.org/whl/cpu` to the pip commands, or see [uv's PyTorch guide](https://docs.astral.sh/uv/guides/integration/pytorch/). The example sites and `examples/` below come from a clone of this repository.
+Without an extra, `adbasfor` installs only NumPy and cffi and runs on NumPy arrays. Wheels exist for Linux on x86-64 and arm64, Windows on x86-64 and macOS on Apple silicon (macOS 15 or later), for Python 3.11 and later. Elsewhere pip finds no matching distribution: there is no source package, since building one needs flang and Enzyme; use WSL 2, or build the wheel in Docker from a clone (see Build and test). On Linux the `torch` extra installs PyTorch with CUDA support by default; for the much smaller CPU build, add `--extra-index-url https://download.pytorch.org/whl/cpu` to the pip commands, or see [uv's PyTorch guide](https://docs.astral.sh/uv/guides/integration/pytorch/). The example sites and `examples/` below come from a clone of this repository.
 
 ## Usage
 
@@ -103,7 +103,8 @@ You need Docker; nothing else has to be installed. The build runs on Debian 12 w
 
 - `docker build --target test .` builds the wheel and runs all tests against it. They compare the output with the original R and gfortran BASFOR on four sites and both variants (to 1e-8; to 1e-3 for the deciduous sites on arm64, where flang and gfortran round differently and the phenology amplifies it), the gradients with finite differences for every parameter and output, and check the Python interface.
 - `docker build --target wheel --output dist .` also exports the tested wheel to `dist/`, tagged `manylinux_2_31`: its libraries need only libc and libm.
-- CI builds and tests wheels for Linux x86-64 and arm64 and for macOS arm64.
+- `docker build --target windows-wheel --output dist .` cross-compiles the wheel for Windows x86-64 (see [docs/windows.md](https://github.com/thefabus/ADBASFOR/blob/master/docs/windows.md)); CI tests it on Windows, without the reference tests.
+- CI builds and tests wheels for Linux x86-64 and arm64, Windows x86-64 and macOS arm64.
 
 To work on the code, open the VSCode Dev Container and run `just build` or `just test`.
 
