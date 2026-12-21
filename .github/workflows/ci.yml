@@ -86,7 +86,7 @@ jobs:
     # Not run by `just ci`: act has no macOS runner, so this job is only tested on GitHub.
     runs-on: macos-15
     env:
-      # Homebrew's flang runtime, linked into the library, is built for the runner's macOS.
+      # The oldest macOS the libraries support, and so the wheel's tag; the runner's own version.
       MACOSX_DEPLOYMENT_TARGET: "15.0"
     steps:
       - uses: actions/checkout@v4
@@ -97,6 +97,7 @@ jobs:
           llvm="$(brew --prefix llvm)"
           export LLVM_VERSION="$("$llvm/bin/llvm-config" --version | cut -d. -f1)"
           export CMAKE_ARGS="-DLLVM_BIN=$llvm/bin -DFLANG=$(brew --prefix flang)/bin/flang -DENZYME_DIR=$(brew --prefix enzyme)/lib"
+          export SDKROOT="$(xcrun --show-sdk-path)"  # for Homebrew's clang, which links the libraries
           uv build --wheel --out-dir build-dist
       - name: Check that the libraries need only system libraries
         run: |
@@ -114,3 +115,47 @@ jobs:
         with:
           name: wheel-macos-arm64
           path: dist/*.whl
+
+  windows:
+    # Cross-compiles the Windows wheel on Linux (Dockerfile stage windows-wheel). It reads the
+    # x86-64 Linux cache for LLVM and Enzyme and writes none: its own stage takes about a minute.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          target: windows-wheel
+          outputs: type=local,dest=dist
+          cache-from: type=gha,scope=linux-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-windows-x86_64
+          path: dist/*.whl
+
+  windows-wheel:
+    # Installs the cross-compiled wheel on Windows and runs the tests; the reference tests skip,
+    # as there is no gfortran or R. Not run by `just ci`: act has no Windows runner.
+    needs: windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      UV_PYTHON: "3.14"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel-windows-x86_64
+          path: dist
+      - name: Test the wheel
+        run: |
+          uv sync --locked --no-install-project
+          uv pip install --no-deps dist/*.whl
+          rm -r adbasfor  # so that the tests import the wheel
+          .venv/Scripts/pytest -p no:cacheprovider -n auto -rs

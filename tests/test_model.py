@@ -3,6 +3,7 @@
 import platform
 import shutil
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -22,6 +23,9 @@ def reference_libraries() -> None:
     """Both variants compiled by gfortran, for the original R scripts."""
     if not (shutil.which("Rscript") and shutil.which("gfortran")):
         pytest.skip("needs gfortran and R; run this in the dev container")
+    # Windows runners may have both, but the reference build is a shell script.
+    if sys.platform == "win32":
+        pytest.skip("the reference build runs on Linux and macOS only")
     subprocess.run([ROOT / "native/build_reference.sh"], check=True, capture_output=True)
 
 

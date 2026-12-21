@@ -1,4 +1,5 @@
 # Builds one library per BASFOR variant, BASFOR_<variant>.so: Fortran -> LLVM IR -> Enzyme -> shared library.
+# With TARGET_TRIPLE=x86_64-w64-windows-gnu, it cross-compiles BASFOR_<variant>.dll for Windows instead.
 #
 # Enzyme works on LLVM IR, so the sources are compiled to bitcode with custom commands
 # instead of CMake's own Fortran support, which would go straight to object files.
@@ -11,35 +12,58 @@ set(LLVM_VERSION "$ENV{LLVM_VERSION}" CACHE STRING "LLVM major version; must mat
 if(NOT LLVM_VERSION)
   message(FATAL_ERROR "Set LLVM_VERSION, in the environment or with -DLLVM_VERSION=<major>")
 endif()
-set(LLVM_BIN /usr/lib/llvm-${LLVM_VERSION}/bin CACHE PATH "Directory of clang++, llvm-link and opt")
+set(LLVM_BIN /usr/lib/llvm-${LLVM_VERSION}/bin CACHE PATH "Directory of clang, llvm-link and opt")
 set(ENZYME_DIR /opt/enzyme CACHE PATH "Directory of the Enzyme plugin LLVMEnzyme-<version>")
 find_program(FLANG NAMES flang flang-new HINTS ${LLVM_BIN} REQUIRED)
-find_program(CLANGXX clang++ HINTS ${LLVM_BIN} REQUIRED)
+find_program(CLANG clang HINTS ${LLVM_BIN} REQUIRED)
 find_program(LLVM_LINK llvm-link HINTS ${LLVM_BIN} REQUIRED)
 find_program(OPT opt HINTS ${LLVM_BIN} REQUIRED)
 cmake_path(GET FLANG PARENT_PATH flang_bin)
 find_program(FIR_OPT fir-opt HINTS ${flang_bin} ${LLVM_BIN} REQUIRED)
-# The frontend commands below need the intrinsic modules (iso_c_binding), which the driver finds itself.
-execute_process(COMMAND ${FLANG} -print-resource-dir OUTPUT_VARIABLE flang_resources
-                OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-file(GLOB_RECURSE iso_c_binding ${flang_resources}/finclude/iso_c_binding.mod)
-if(NOT iso_c_binding)
-  message(FATAL_ERROR "No iso_c_binding.mod in ${flang_resources}/finclude")
-endif()
-list(GET iso_c_binding 0 iso_c_binding)
-cmake_path(GET iso_c_binding PARENT_PATH FLANG_MODULES)
-# The Fortran runtime goes into the library, so that it needs only the C library. On macOS, flang 23's
-# -static-libflangrt asks for libclang_rt.runtime_osx.a, which does not exist; link the archive itself,
-# and drop the runtime dylib the driver still adds.
-if(APPLE)
-  find_file(FLANG_RUNTIME libflang_rt.runtime.a HINTS ${flang_resources}/lib/darwin REQUIRED
-            NO_DEFAULT_PATH)
-  set(static_flang_runtime ${FLANG_RUNTIME} -Wl,-dead_strip_dylibs)
-else()
-  set(static_flang_runtime -static-libflangrt)
-endif()
 find_file(ENZYME_PLUGIN NAMES LLVMEnzyme-${LLVM_VERSION}.so LLVMEnzyme-${LLVM_VERSION}.dylib
           HINTS ${ENZYME_DIR} REQUIRED)
+
+# Everything that differs between platforms. The libraries are built for the host, or cross-compiled
+# for Windows on x86-64 with the C runtime of llvm-mingw, as the Dockerfile's windows-build stage does.
+# - flang_flags: of the flang frontend commands
+# - clang_flags: of every clang command, which compiles the Enzyme entry point and links the library
+# - link_flags: of the link only
+# The model calls no Fortran runtime once its array assignments are inlined (step 1 below), so no
+# platform links one; the libraries need the C library and libm only.
+set(TARGET_TRIPLE "" CACHE STRING "LLVM target triple of the libraries; empty for the host")
+set(LLVM_MINGW "" CACHE PATH "llvm-mingw, the C runtime and libraries of the Windows build")
+set(FLANG_MODULES "" CACHE PATH "flang's intrinsic modules for the target; empty for the host's")
+if(NOT TARGET_TRIPLE)
+  set(flang_flags)
+  set(clang_flags -fPIC)
+  set(link_flags -lm)
+  set(library_suffix .so)
+elseif(TARGET_TRIPLE STREQUAL "x86_64-w64-windows-gnu")
+  set(flang_flags -triple ${TARGET_TRIPLE})
+  set(clang_flags --target=${TARGET_TRIPLE} --sysroot=${LLVM_MINGW})
+  # The libraries come from llvm-mingw, but clang and lld from LLVM_BIN, like every other command.
+  # Nothing unwinds the stack, as nothing throws.
+  set(link_flags -resource-dir=${LLVM_MINGW}/lib/clang/${LLVM_VERSION} -rtlib=compiler-rt
+                 -unwindlib=none -fuse-ld=lld)
+  set(library_suffix .dll)
+  # The DLLs contain the start-up code of the MinGW-w64 runtime, whose licence asks for its notice.
+  install(FILES ${LLVM_MINGW}/x86_64-w64-mingw32/share/mingw32/COPYING.MinGW-w64-runtime.txt
+          DESTINATION adbasfor/lib)
+else()
+  message(FATAL_ERROR "TARGET_TRIPLE must be empty or x86_64-w64-windows-gnu, got ${TARGET_TRIPLE}")
+endif()
+
+# The frontend commands below need the intrinsic modules (iso_c_binding), which the driver finds itself.
+if(NOT FLANG_MODULES)
+  execute_process(COMMAND ${FLANG} -print-resource-dir OUTPUT_VARIABLE flang_resources
+                  OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+  file(GLOB_RECURSE iso_c_binding ${flang_resources}/finclude/iso_c_binding.mod)
+  if(NOT iso_c_binding)
+    message(FATAL_ERROR "No iso_c_binding.mod in ${flang_resources}/finclude")
+  endif()
+  list(GET iso_c_binding 0 iso_c_binding)
+  cmake_path(GET iso_c_binding PARENT_PATH FLANG_MODULES)
+endif()
 
 # Modules first: each file may only use modules from files before it.
 set(model ${CMAKE_SOURCE_DIR}/basfor/model)
@@ -59,7 +83,7 @@ set(fortran_sources
 # The Enzyme entry point is the same for every variant.
 add_custom_command(
   OUTPUT enzyme_entry.bc
-  COMMAND ${CLANGXX} -fPIC -c -emit-llvm ${native}/adbasfor.cpp -o enzyme_entry.bc
+  COMMAND ${CLANG} ${clang_flags} -c -emit-llvm ${native}/adbasfor.cpp -o enzyme_entry.bc
   DEPENDS ${native}/adbasfor.cpp
   VERBATIM)
 
@@ -82,10 +106,11 @@ function(add_basfor_variant name)
     cmake_path(GET source STEM stem)
     list(APPEND bitcode ${dir}/${stem}.bc)
     list(APPEND steps
-      COMMAND ${FLANG} -fc1 -emit-hlfir -fintrinsic-modules-path ${FLANG_MODULES}
+      COMMAND ${FLANG} -fc1 ${flang_flags} -emit-hlfir -fintrinsic-modules-path ${FLANG_MODULES}
               -cpp ${ARGN} -fdefault-real-8 ${source} -o ${stem}.hlfir.mlir
       COMMAND ${FIR_OPT} --inline-hlfir-assign ${stem}.hlfir.mlir -o ${stem}.mlir
-      COMMAND ${FLANG} -fc1 -emit-llvm-bc -mrelocation-model pic -pic-level 2 ${stem}.mlir -o ${stem}.bc)
+      COMMAND ${FLANG} -fc1 ${flang_flags} -emit-llvm-bc -mrelocation-model pic -pic-level 2 ${stem}.mlir
+              -o ${stem}.bc)
   endforeach()
   add_custom_command(
     OUTPUT ${bitcode}
@@ -116,11 +141,11 @@ function(add_basfor_variant name)
     DEPENDS ${dir}/simplified.bc ${ENZYME_PLUGIN}
     VERBATIM)
 
-  # 4. Optimise and link the shared library, with the Fortran runtime inside.
-  set(library ${dir}/BASFOR_${name}.so)
+  # 4. Optimise and link the shared library.
+  set(library ${dir}/BASFOR_${name}${library_suffix})
   add_custom_command(
     OUTPUT ${library}
-    COMMAND ${FLANG} -shared -O3 -o ${library} ${dir}/gradient.bc ${static_flang_runtime}
+    COMMAND ${CLANG} ${clang_flags} -shared -O3 -o ${library} ${dir}/gradient.bc ${link_flags}
     DEPENDS ${dir}/gradient.bc
     VERBATIM)
 

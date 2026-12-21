@@ -10,6 +10,7 @@ Padding only adds what BASFOR reads as nothing: parameter slots after the last p
 rows after the last day, calendar rows of -1. Nothing the caller passes is cut off.
 """
 
+import sys
 import threading
 from collections.abc import Sequence
 from pathlib import Path
@@ -50,8 +51,10 @@ ffi = FFI()
 ffi.cdef(_CDEF)
 # Both libraries are loaded at import: dlopen is cheap, and a missing one fails at once, not mid-run.
 # Each is loaded with its own handle and keeps its own Fortran module state.
+_SUFFIX = ".dll" if sys.platform == "win32" else ".so"
 _LIBRARIES = {
-    variant: ffi.dlopen(str(Path(__file__).parent / "lib" / f"BASFOR_{variant}.so")) for variant in VARIANTS
+    variant: ffi.dlopen(str(Path(__file__).parent / "lib" / f"BASFOR_{variant}{_SUFFIX}"))
+    for variant in VARIANTS
 }
 # The Fortran module state is shared by all calls of a library, and cffi releases the GIL during a
 # call, so calls from several threads at once would overwrite each other's state. One call at a

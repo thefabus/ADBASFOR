@@ -23,6 +23,10 @@ docker-wheel:
     rm -rf dist
     docker build --target wheel --output dist .
 
+# Cross-compile the Windows x86-64 wheel into dist/; CI tests it on Windows
+docker-windows-wheel:
+    docker build --target windows-wheel --output dist .
+
 # Install the wheel in dist/ into clean Python images: the tests with uv, then a short run with pip
 docker-wheel-test *pythons="3.11 3.14":
     #!/usr/bin/env bash

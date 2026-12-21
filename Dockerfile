@@ -6,6 +6,8 @@
 #                                 └─ wheel   only the tested wheel, for `--output`
 #   wheel-test, wheel-smoke    the wheel in a clean Python, with uv and pytest or with plain pip;
 #                              `--build-context wheel=dist` tests an exported wheel instead
+#   toolchain ─ windows-build ─ windows-wheel   cross-compiles the Windows wheel; it is tested on
+#                                                Windows, in CI
 
 # The LLVM major version of flang, clang, opt and the Enzyme plugin; CMakeLists.txt reads it from the
 # environment, so this is the only place it is set for Linux.
@@ -97,6 +99,46 @@ RUN pytest -p no:cacheprovider -n auto
 # Taken from `test`, so that exporting the wheel also runs the tests.
 FROM scratch AS wheel
 COPY --from=test /dist /
+
+
+# Windows x86-64, cross-compiled: the model's IR for x86_64-w64-windows-gnu, differentiated by the same
+# Enzyme and linked by the same clang and lld, against the C runtime of llvm-mingw (UCRT variant;
+# Apache-2.0 with LLVM exception, the MinGW-w64 runtime under ZPL 2.1 and similar). flang's intrinsic
+# modules for Windows come from conda-forge's Windows flang runtime (Apache-2.0 with LLVM exception);
+# only its .mod files are used. They are built for x86_64-pc-windows-msvc, but fit windows-gnu: they
+# differ by OS only (c_long). Both pins must follow LLVM_VERSION.
+FROM toolchain AS windows-build
+ADD --checksum=sha256:7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be \
+    https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz \
+    /llvm-mingw.tar.xz
+ADD --checksum=sha256:87603db1af39e75f31027a6150eab4ea62897a4d1f444918f2518d28674cddd0 \
+    https://conda.anaconda.org/conda-forge/noarch/flang-rt_win-64-23.1.7-h44ce6aa_0.conda /flang-rt.conda
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends lld-$LLVM_VERSION unzip xz-utils zstd \
+    && rm -rf /var/lib/apt/lists/*
+# From llvm-mingw only the x86-64 runtime and compiler-rt; its compilers are not used.
+RUN mkdir /llvm-mingw && tar -xJf /llvm-mingw.tar.xz -C /llvm-mingw --strip-components 1 --wildcards \
+        '*/x86_64-w64-mingw32' "*/lib/clang/$LLVM_VERSION/lib/windows" \
+    && rm /llvm-mingw.tar.xz \
+    && mkdir /flang-rt && cd /flang-rt && unzip -q /flang-rt.conda 'pkg-*.tar.zst' \
+    && tar --zstd -xf pkg-*.tar.zst Library/lib/clang/$LLVM_VERSION/finclude && rm pkg-*.tar.zst
+WORKDIR /src
+COPY . .
+# _PYTHON_HOST_PLATFORM gives the wheel its win_amd64 tag. As auditwheel does for the Linux wheel, the
+# check after the build fails if a DLL imports anything but the Universal CRT and kernel32, which every
+# Windows 10 and later has.
+RUN --mount=type=cache,target=/root/.cache/uv \
+    _PYTHON_HOST_PLATFORM=win-amd64 \
+    CMAKE_ARGS="-DTARGET_TRIPLE=x86_64-w64-windows-gnu -DLLVM_MINGW=/llvm-mingw -DFLANG_MODULES=/flang-rt/Library/lib/clang/$LLVM_VERSION/finclude/flang/x86_64-pc-windows-msvc" \
+    uv build --wheel --out-dir /dist \
+    && mkdir /tmp/wheel && unzip -q /dist/*.whl -d /tmp/wheel \
+    && llvm-readobj-$LLVM_VERSION --coff-imports /tmp/wheel/adbasfor/lib/*.dll | grep -E "^File:|Name:" \
+    && ! llvm-readobj-$LLVM_VERSION --coff-imports /tmp/wheel/adbasfor/lib/*.dll | grep "Name:" \
+        | grep -viE "Name: (api-ms-win-crt-[a-z0-9-]+|kernel32)\.dll$"
+
+
+FROM scratch AS windows-wheel
+COPY --from=windows-build /dist /
 
 
 # The wheel resolved afresh, as a user gets it, into a Python without compilers, R or gfortran;
