@@ -11,14 +11,23 @@ set(LLVM_VERSION "$ENV{LLVM_VERSION}" CACHE STRING "LLVM major version; must mat
 if(NOT LLVM_VERSION)
   message(FATAL_ERROR "Set LLVM_VERSION, in the environment or with -DLLVM_VERSION=<major>")
 endif()
-set(LLVM_BIN /usr/lib/llvm-${LLVM_VERSION}/bin CACHE PATH "Directory of clang++, llvm-link and opt")
+set(LLVM_BIN /usr/lib/llvm-${LLVM_VERSION}/bin CACHE PATH "Directory of clang, llvm-link and opt")
 set(ENZYME_DIR /opt/enzyme CACHE PATH "Directory of the Enzyme plugin LLVMEnzyme-<version>")
 find_program(FLANG NAMES flang flang-new HINTS ${LLVM_BIN} REQUIRED)
-find_program(CLANGXX clang++ HINTS ${LLVM_BIN} REQUIRED)
+find_program(CLANG clang HINTS ${LLVM_BIN} REQUIRED)
 find_program(LLVM_LINK llvm-link HINTS ${LLVM_BIN} REQUIRED)
 find_program(OPT opt HINTS ${LLVM_BIN} REQUIRED)
 cmake_path(GET FLANG PARENT_PATH flang_bin)
 find_program(FIR_OPT fir-opt HINTS ${flang_bin} ${LLVM_BIN} REQUIRED)
+find_file(ENZYME_PLUGIN NAMES LLVMEnzyme-${LLVM_VERSION}.so LLVMEnzyme-${LLVM_VERSION}.dylib
+          HINTS ${ENZYME_DIR} REQUIRED)
+
+# clang_flags are of every clang command, which compiles the Enzyme entry point and links the library;
+# link_flags of the link only. The model calls no Fortran runtime once its array assignments are
+# inlined (step 1 below), so the libraries link none; they need the C library and libm only.
+set(clang_flags -fPIC)
+set(link_flags -lm)
+
 # The frontend commands below need the intrinsic modules (iso_c_binding), which the driver finds itself.
 execute_process(COMMAND ${FLANG} -print-resource-dir OUTPUT_VARIABLE flang_resources
                 OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
@@ -28,18 +37,6 @@ if(NOT iso_c_binding)
 endif()
 list(GET iso_c_binding 0 iso_c_binding)
 cmake_path(GET iso_c_binding PARENT_PATH FLANG_MODULES)
-# The Fortran runtime goes into the library, so that it needs only the C library. On macOS, flang 23's
-# -static-libflangrt asks for libclang_rt.runtime_osx.a, which does not exist; link the archive itself,
-# and drop the runtime dylib the driver still adds.
-if(APPLE)
-  find_file(FLANG_RUNTIME libflang_rt.runtime.a HINTS ${flang_resources}/lib/darwin REQUIRED
-            NO_DEFAULT_PATH)
-  set(static_flang_runtime ${FLANG_RUNTIME} -Wl,-dead_strip_dylibs)
-else()
-  set(static_flang_runtime -static-libflangrt)
-endif()
-find_file(ENZYME_PLUGIN NAMES LLVMEnzyme-${LLVM_VERSION}.so LLVMEnzyme-${LLVM_VERSION}.dylib
-          HINTS ${ENZYME_DIR} REQUIRED)
 
 # Modules first: each file may only use modules from files before it.
 set(model ${CMAKE_SOURCE_DIR}/basfor/model)
@@ -59,7 +56,7 @@ set(fortran_sources
 # The Enzyme entry point is the same for every variant.
 add_custom_command(
   OUTPUT enzyme_entry.bc
-  COMMAND ${CLANGXX} -fPIC -c -emit-llvm ${native}/adbasfor.cpp -o enzyme_entry.bc
+  COMMAND ${CLANG} ${clang_flags} -c -emit-llvm ${native}/adbasfor.cpp -o enzyme_entry.bc
   DEPENDS ${native}/adbasfor.cpp
   VERBATIM)
 
@@ -116,11 +113,11 @@ function(add_basfor_variant name)
     DEPENDS ${dir}/simplified.bc ${ENZYME_PLUGIN}
     VERBATIM)
 
-  # 4. Optimise and link the shared library, with the Fortran runtime inside.
+  # 4. Optimise and link the shared library.
   set(library ${dir}/BASFOR_${name}.so)
   add_custom_command(
     OUTPUT ${library}
-    COMMAND ${FLANG} -shared -O3 -o ${library} ${dir}/gradient.bc ${static_flang_runtime}
+    COMMAND ${CLANG} ${clang_flags} -shared -O3 -o ${library} ${dir}/gradient.bc ${link_flags}
     DEPENDS ${dir}/gradient.bc
     VERBATIM)
 

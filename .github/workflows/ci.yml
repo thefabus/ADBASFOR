@@ -86,7 +86,7 @@ jobs:
     # Not run by `just ci`: act has no macOS runner, so this job is only tested on GitHub.
     runs-on: macos-15
     env:
-      # Homebrew's flang runtime, linked into the library, is built for the runner's macOS.
+      # The oldest macOS the libraries support, and so the wheel's tag; the runner's own version.
       MACOSX_DEPLOYMENT_TARGET: "15.0"
     steps:
       - uses: actions/checkout@v4
@@ -97,6 +97,7 @@ jobs:
           llvm="$(brew --prefix llvm)"
           export LLVM_VERSION="$("$llvm/bin/llvm-config" --version | cut -d. -f1)"
           export CMAKE_ARGS="-DLLVM_BIN=$llvm/bin -DFLANG=$(brew --prefix flang)/bin/flang -DENZYME_DIR=$(brew --prefix enzyme)/lib"
+          export SDKROOT="$(xcrun --show-sdk-path)"  # for Homebrew's clang, which links the libraries
           uv build --wheel --out-dir build-dist
       - name: Check that the libraries need only system libraries
         run: |
