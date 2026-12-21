@@ -1,5 +1,12 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/thefabus/ADBASFOR/master/docs/logo-dark.svg"><img src="https://raw.githubusercontent.com/thefabus/ADBASFOR/master/docs/logo.svg" alt="ADBASFOR logo: a conifer growing out of the partial-derivative sign" width="160"></picture></p>
 
+<p align="center">
+<a href="https://pypi.org/project/adbasfor/"><img src="https://img.shields.io/pypi/v/adbasfor" alt="PyPI"></a>
+<a href="https://github.com/thefabus/ADBASFOR/actions/workflows/ci.yml"><img src="https://github.com/thefabus/ADBASFOR/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a>
+<a href="https://doi.org/10.5281/zenodo.25495385"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.25495385.svg" alt="DOI"></a>
+<a href="https://github.com/thefabus/ADBASFOR/blob/master/LICENSE"><img src="https://img.shields.io/pypi/l/adbasfor" alt="License: MIT"></a>
+</p>
+
 # ADBASFOR
 
 **AD** (automatically differentiated) **BASFOR** (the BASic FORest model). BASFOR is a process-based model of the carbon, nitrogen and water cycles of a forest stand, written in Fortran by Marcel van Oijen and David Cameron ([BASFOR 1.0](https://github.com/MarcelVanOijen/BASFOR), Centre for Ecology & Hydrology, Edinburgh). ADBASFOR compiles the original Fortran with [Enzyme](https://github.com/EnzymeAD/Enzyme), which adds its exact derivative, and makes both available to NumPy, PyTorch and JAX. The model code is unchanged apart from two small edits, and its output matches the original to a relative 1e-8 on x86-64.

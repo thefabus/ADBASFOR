@@ -91,7 +91,7 @@ COPY basfor basfor
 COPY native native
 COPY examples examples
 COPY tests tests
-RUN pytest -p no:cacheprovider
+RUN pytest -p no:cacheprovider -n auto
 
 
 # Taken from `test`, so that exporting the wheel also runs the tests.
@@ -106,17 +106,17 @@ FROM python-$TEST_PYTHON AS wheel-test
 COPY --from=uv /uv /usr/local/bin/
 COPY --from=wheel / /dist
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --system "$(echo /dist/*.whl)" pytest polars
+    uv pip install --system "$(echo /dist/*.whl)" pytest pytest-xdist polars
 WORKDIR /app
 COPY pyproject.toml ./
 COPY basfor basfor
 COPY examples examples
 COPY tests tests
 RUN python -c "import importlib.util as u; assert not any(u.find_spec(m) for m in ('torch', 'jax')), 'extras installed'" \
-    && pytest -p no:cacheprovider -rs
+    && pytest -p no:cacheprovider -n auto -rs
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --system --torch-backend cpu "$(echo /dist/*.whl)[torch,jax]"
-RUN pytest -p no:cacheprovider
+RUN pytest -p no:cacheprovider -n auto
 
 
 # Plain pip: the torch extra from the CPU index (a later version on PyPI would also do, but is larger),
