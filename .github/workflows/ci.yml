@@ -5,6 +5,7 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
+  workflow_call:  # release.yml builds and tests the wheels it publishes with these jobs
 
 # The jobs only read the repository and upload artifacts.
 permissions:

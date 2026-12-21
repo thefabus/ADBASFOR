@@ -1,4 +1,4 @@
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><img src="docs/logo.svg" alt="ADBASFOR logo: a conifer growing out of the partial-derivative sign" width="160"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/thefabus/ADBASFOR/master/docs/logo-dark.svg"><img src="https://raw.githubusercontent.com/thefabus/ADBASFOR/master/docs/logo.svg" alt="ADBASFOR logo: a conifer growing out of the partial-derivative sign" width="160"></picture></p>
 
 # ADBASFOR
 
@@ -74,9 +74,9 @@ for step in range(200):
 
 ## What the gradient buys
 
-![Best log posterior against wall time for optimisers with Enzyme gradients, with finite differences, without gradients, and the original MCMC](docs/benchmark.png)
+![Best log posterior against wall time for optimisers with Enzyme gradients, with finite differences, without gradients, and the original MCMC](https://raw.githubusercontent.com/thefabus/ADBASFOR/master/docs/benchmark.png)
 
-The original calibration problem, solved by optimisers with Enzyme gradients, with finite differences and without gradients, and by the original MCMC. An Enzyme gradient is exact and costs a few model runs for all 53 parameters, where finite differences need one run per parameter. Details in [docs/benchmark.md](docs/benchmark.md); `just docker-benchmark` reproduces the figure.
+The original calibration problem, solved by optimisers with Enzyme gradients, with finite differences and without gradients, and by the original MCMC. An Enzyme gradient is exact and costs a few model runs for all 53 parameters, where finite differences need one run per parameter. Details in [docs/benchmark.md](https://github.com/thefabus/ADBASFOR/blob/master/docs/benchmark.md); `just docker-benchmark` reproduces the figure.
 
 ## How it works
 
@@ -102,4 +102,4 @@ To work on the code, open the VSCode Dev Container and run `just build` or `just
 
 ## Licence
 
-ADBASFOR is under the [MIT licence](LICENSE). The original BASFOR in `basfor/` is under the MIT licence of its author, Marcel van Oijen ([basfor/LICENSE](basfor/LICENSE)).
+ADBASFOR is under the [MIT licence](https://github.com/thefabus/ADBASFOR/blob/master/LICENSE). The original BASFOR in `basfor/` is under the MIT licence of its author, Marcel van Oijen ([basfor/LICENSE](https://github.com/thefabus/ADBASFOR/blob/master/basfor/LICENSE)).
