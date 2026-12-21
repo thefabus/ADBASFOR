@@ -1,0 +1,43 @@
+cff-version: 1.2.0
+message: "If you use ADBASFOR, please cite it as below, together with the original BASFOR model it differentiates."
+title: "ADBASFOR: the BASFOR forest model, automatically differentiated"
+type: software
+authors:
+  - family-names: Kabus
+    given-names: Fabian
+repository-code: "https://github.com/thefabus/ADBASFOR"
+license: MIT
+keywords:
+  - automatic differentiation
+  - Enzyme
+  - PyTorch
+  - Fortran
+  - forest model
+  - Bayesian calibration
+references:
+  - type: software
+    title: "BASFOR: the BASic FORest model"
+    version: "1.0"
+    authors:
+      - family-names: van Oijen
+        given-names: Marcel
+      - family-names: Cameron
+        given-names: David
+    repository-code: "https://github.com/MarcelVanOijen/BASFOR"
+    license: MIT
+  - type: article
+    title: "Bayesian calibration of process-based forest models: bridging the gap between models and data"
+    authors:
+      - family-names: van Oijen
+        given-names: Marcel
+      - family-names: Rougier
+        given-names: Jonathan
+      - family-names: Smith
+        given-names: Ron
+    journal: Tree Physiology
+    volume: 25
+    issue: 7
+    start: 915
+    end: 927
+    year: 2005
+    doi: 10.1093/treephys/25.7.915

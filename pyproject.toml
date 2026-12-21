@@ -1,0 +1,68 @@
+[build-system]
+requires = ["scikit-build-core>=1.2"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "adbasfor"
+version = "0.1"
+description = "The Fortran forest model BASFOR with its exact gradient, for NumPy, PyTorch and JAX"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Fabian Kabus" }]
+keywords = ["automatic differentiation", "Enzyme", "PyTorch", "JAX", "Fortran", "forest model", "Bayesian calibration"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Fortran",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering",
+]
+# The wheel contains the compiled BASFOR, so it carries both notices.
+license = "MIT"
+license-files = ["LICENSE", "basfor/LICENSE"]
+dependencies = [
+  "cffi>=1.16",
+  "numpy>=1.26",
+]
+
+# The front ends to autodiff frameworks; without them, adbasfor runs on NumPy arrays only.
+[project.optional-dependencies]
+torch = ["torch>=2.4"]
+jax = ["jax>=0.4.35"]
+
+[project.urls]
+Repository = "https://github.com/thefabus/ADBASFOR"
+Issues = "https://github.com/thefabus/ADBASFOR/issues"
+"Original BASFOR" = "https://github.com/MarcelVanOijen/BASFOR"
+
+[dependency-groups]
+# The examples: the calibration problem is written in PyTorch.
+demo = ["matplotlib>=3.9", "polars>=1.0", "scipy>=1.13", "torch>=2.4"]
+dev = [{ include-group = "demo" }, "jax>=0.4.35", "pytest>=8", "rust-just"]
+
+[tool.scikit-build]
+cmake.version = ">=3.22"
+# The library is loaded with cffi, not linked against Python, so one wheel fits every Python 3.
+wheel.py-api = "py3"
+wheel.packages = ["adbasfor"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["examples"]
+
+[tool.ruff]
+line-length = 110
+extend-exclude = ["basfor"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
