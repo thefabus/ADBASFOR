@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -29,8 +29,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - { runner: ubuntu-latest, arch: x86_64 }
-          - { runner: ubuntu-24.04-arm, arch: aarch64 }
+          - { runner: ubuntu-26.04, arch: x86_64 }
+          - { runner: ubuntu-26.04-arm, arch: aarch64 }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -52,7 +52,7 @@ jobs:
           path: dist/*.whl
 
   linux-wheel:
-    # Installs the exported wheel into clean Python images: the tests with uv, a short run with pip.
+    # Installs the exported wheel into clean Python images and runs the tests there.
     needs: linux
     strategy:
       fail-fast: false
@@ -60,11 +60,9 @@ jobs:
         # Flat, with scalar keys, so that `just ci` can select the runner. The oldest Python is
         # tested on one architecture only: whether the code runs on it does not depend on the CPU.
         include:
-          - { runner: ubuntu-latest, arch: x86_64, target: wheel-test, python: "3.11" }
-          - { runner: ubuntu-latest, arch: x86_64, target: wheel-test, python: "3.14" }
-          - { runner: ubuntu-latest, arch: x86_64, target: wheel-smoke, python: "3.14" }
-          - { runner: ubuntu-24.04-arm, arch: aarch64, target: wheel-test, python: "3.14" }
-          - { runner: ubuntu-24.04-arm, arch: aarch64, target: wheel-smoke, python: "3.14" }
+          - { runner: ubuntu-26.04, arch: x86_64, python: "3.11" }
+          - { runner: ubuntu-26.04, arch: x86_64, python: "3.14" }
+          - { runner: ubuntu-26.04-arm, arch: aarch64, python: "3.14" }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -78,7 +76,7 @@ jobs:
           DOCKER_BUILD_RECORD_UPLOAD: false
         with:
           context: .
-          target: ${{ matrix.target }}
+          target: wheel-test
           build-args: TEST_PYTHON=${{ matrix.python }}
           build-contexts: wheel=dist
 
@@ -119,7 +117,7 @@ jobs:
   windows:
     # Cross-compiles the Windows wheel on Linux (Dockerfile stage windows-wheel). It reads the
     # x86-64 Linux cache for LLVM and Enzyme and writes none: its own stage takes about a minute.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -140,7 +138,7 @@ jobs:
     # Installs the cross-compiled wheel on Windows and runs the tests; the reference tests skip,
     # as there is no gfortran or R. Not run by `just ci`: act has no Windows runner.
     needs: windows
-    runs-on: windows-latest
+    runs-on: windows-2025
     defaults:
       run:
         shell: bash

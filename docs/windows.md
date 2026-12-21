@@ -16,5 +16,5 @@ After the inlining of array assignments (CMakeLists.txt, step 1), the model call
 
 ## Tested
 
-- CI: the job `windows-wheel` installs the wheel on `windows-latest` and runs the tests; the reference tests skip, as they need gfortran and R.
+- CI: the job `windows-wheel` installs the wheel on `windows-2025` and runs the tests; the reference tests skip, as they need gfortran and R.
 - On Linux under Wine 8 (Python 3.12, numpy 1.26), the tests pass without torch and jax. Against the Linux wheel, the output and gradients of the four sites agree to about 1e-11 relative to their largest value for the coniferous sites and 1e-8 to 1e-7 for the deciduous ones (the phenology amplifies the differences of the C libraries' `exp`, `log` and `pow`).
